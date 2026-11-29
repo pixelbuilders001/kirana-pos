@@ -1,0 +1,87 @@
+"use client";
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Store, Languages, Wifi, WifiOff, ScanBarcode } from 'lucide-react';
+import { useLanguage } from '@/lib/i18n/context';
+import { db } from '@/lib/db';
+import { useLiveQuery } from 'dexie-react-hooks';
+
+export function Header() {
+  const { language, setLanguage, t } = useLanguage();
+  const [isOnline, setIsOnline] = useState(true);
+
+  const settings = useLiveQuery(async () => {
+    return await db.settings.toCollection().first();
+  });
+
+  useEffect(() => {
+    setIsOnline(navigator.onLine);
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const toggleLanguage = () => {
+    setLanguage(language === 'en' ? 'hi' : 'en');
+  };
+
+  return (
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3">
+      <div className="max-w-7xl mx-auto flex items-center justify-between">
+        <Link href="/" className="flex items-center gap-2.5">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20">
+            <Store className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-base font-bold text-slate-900 leading-tight">
+              {settings?.store_name || t.appName}
+            </h1>
+            <p className="text-xs text-slate-500 font-medium hidden sm:block">
+              {settings?.city ? `${settings.city} • ` : ''}{t.appSubtitle}
+            </p>
+          </div>
+        </Link>
+
+        <div className="flex items-center gap-2">
+          {/* Quick billing shortcut */}
+          <Link
+            href="/billing"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold border border-emerald-200 transition-colors"
+          >
+            <ScanBarcode className="w-4 h-4" />
+            <span className="hidden sm:inline">{t.navBilling}</span>
+          </Link>
+
+          {/* Online/Offline indicator */}
+          <div
+            title={isOnline ? "Online" : "Offline (IndexedDB active)"}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium ${
+              isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+            }`}
+          >
+            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+            <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline Mode'}</span>
+          </div>
+
+          {/* Hindi/English switch button */}
+          <button
+            onClick={toggleLanguage}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            title="Toggle English / Hindi"
+          >
+            <Languages className="w-3.5 h-3.5 text-emerald-600" />
+            <span>{language === 'en' ? 'हिंदी' : 'English'}</span>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,588 @@
+"use client";
+
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  ScanBarcode,
+  Search,
+  Plus,
+  Minus,
+  Trash2,
+  ShoppingCart,
+  Percent,
+  CheckCircle2,
+  X,
+  User,
+  Barcode as BarcodeIcon,
+  Tag,
+  AlertTriangle,
+} from 'lucide-react';
+import { useLanguage } from '@/lib/i18n/context';
+import { formatCurrency, generateInvoiceNumber } from '@/lib/formatters';
+import { db, lookupProductByBarcode, processAtomicCheckout } from '@/lib/db';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Product, SaleItem, Sale, PaymentMethod } from '@/types';
+import { sound } from '@/lib/sound';
+import { BarcodeScannerModal } from '@/components/billing/BarcodeScannerModal';
+import { QuickProductModal } from '@/components/billing/QuickProductModal';
+import { CheckoutModal } from '@/components/billing/CheckoutModal';
+import { ReceiptModal } from '@/components/billing/ReceiptModal';
+import { TestBarcodesDrawer } from '@/components/billing/TestBarcodesDrawer';
+
+interface CartLine {
+  product: Product;
+  quantity: number;
+  barcode?: string;
+  discount: number;
+  availableStock: number;
+}
+
+export default function BillingPage() {
+  const { t } = useLanguage();
+  const [billNumber, setBillNumber] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [billDiscount, setBillDiscount] = useState<number>(0);
+  const [showDiscountInput, setShowDiscountInput] = useState(false);
+
+  // Modals state
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [unknownBarcode, setUnknownBarcode] = useState('');
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isReceiptOpen, setIsReceiptOpen] = useState(false);
+  const [completedSale, setCompletedSale] = useState<Sale | null>(null);
+
+  // Hardware Scanner buffer ref
+  const scannerBufferRef = useRef<string>('');
+  const scannerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const products = useLiveQuery(() => db.products.where('is_active').equals(1).toArray()) || [];
+  const inventoryItems = useLiveQuery(() => db.inventory.toArray()) || [];
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+
+  // Stock lookup map
+  const stockMap = React.useMemo(() => {
+    const map = new Map<number, number>();
+    for (const inv of inventoryItems) {
+      map.set(inv.product_id, inv.quantity);
+    }
+    return map;
+  }, [inventoryItems]);
+
+  useEffect(() => {
+    setBillNumber(generateInvoiceNumber());
+  }, []);
+
+  // Add product to cart helper
+  const addProductToCart = useCallback((product: Product, barcode?: string) => {
+    sound.playSuccessBeep();
+    setCart((prevCart) => {
+      const existingIndex = prevCart.findIndex((item) => item.product.id === product.id);
+      const stock = stockMap.get(product.id!) ?? 0;
+
+      if (existingIndex > -1) {
+        const updated = [...prevCart];
+        updated[existingIndex] = {
+          ...updated[existingIndex],
+          quantity: updated[existingIndex].quantity + 1,
+        };
+        return updated;
+      } else {
+        return [
+          ...prevCart,
+          {
+            product,
+            quantity: 1,
+            barcode: barcode || product.sku,
+            discount: 0,
+            availableStock: stock,
+          },
+        ];
+      }
+    });
+  }, [stockMap]);
+
+  // Handle barcode scanned from camera or external scanner
+  const handleBarcodeScanned = useCallback(async (scannedCode: string) => {
+    const code = scannedCode.trim();
+    if (!code) return;
+
+    try {
+      const match = await lookupProductByBarcode(code);
+      if (match) {
+        addProductToCart(match.product, match.barcode);
+      } else {
+        // Unknown barcode scanned
+        sound.playErrorBuzz();
+        setUnknownBarcode(code);
+        setIsQuickAddOpen(true);
+      }
+    } catch (err) {
+      console.error("Barcode lookup failed:", err);
+    }
+  }, [addProductToCart]);
+
+  // Hardware scanner key-wedge listener
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore if user is typing in an input field
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        if (scannerBufferRef.current.length >= 3) {
+          const barcode = scannerBufferRef.current;
+          scannerBufferRef.current = '';
+          handleBarcodeScanned(barcode);
+        }
+        scannerBufferRef.current = '';
+        return;
+      }
+
+      if (e.key.length === 1) {
+        scannerBufferRef.current += e.key;
+
+        if (scannerTimeoutRef.current) {
+          clearTimeout(scannerTimeoutRef.current);
+        }
+        scannerTimeoutRef.current = setTimeout(() => {
+          scannerBufferRef.current = '';
+        }, 300); // 300ms window typical for hardware scanner
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleBarcodeScanned]);
+
+  // Update item quantity
+  const updateQuantity = (index: number, newQty: number) => {
+    if (newQty <= 0) {
+      removeItem(index);
+      return;
+    }
+    setCart((prev) => {
+      const updated = [...prev];
+      updated[index].quantity = newQty;
+      return updated;
+    });
+  };
+
+  // Remove item
+  const removeItem = (index: number) => {
+    setCart((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  // Clear cart
+  const clearCart = () => {
+    if (cart.length === 0) return;
+    if (confirm("Clear all items from current cart?")) {
+      setCart([]);
+      setBillDiscount(0);
+    }
+  };
+
+  // Subtotals and totals calculation
+  const subtotal = cart.reduce(
+    (acc, item) => acc + (item.product.selling_price * item.quantity - item.discount),
+    0
+  );
+
+  const totalGST = cart.reduce((acc, item) => {
+    const itemTotal = item.product.selling_price * item.quantity - item.discount;
+    const rate = item.product.gst_rate || 0;
+    if (rate > 0 && settings?.is_gst_registered) {
+      // Calculate inclusive GST or standard tax
+      const taxPart = (itemTotal * rate) / (100 + rate);
+      return acc + taxPart;
+    }
+    return acc;
+  }, 0);
+
+  const grandTotal = Math.max(0, subtotal - billDiscount);
+
+  // Filtered search results
+  const searchResults = React.useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const q = searchQuery.toLowerCase().trim();
+    return products
+      .filter((p) => p.name.toLowerCase().includes(q) || (p.sku && p.sku.toLowerCase().includes(q)))
+      .slice(0, 6);
+  }, [products, searchQuery]);
+
+  // Complete checkout handler
+  const handleFinalCheckout = async (checkoutData: {
+    paymentMethod: PaymentMethod;
+    amountReceived: number;
+    changeReturned: number;
+    customerId?: number;
+    customerName?: string;
+    customerPhone?: string;
+    paymentReference?: string;
+  }) => {
+    if (cart.length === 0) return;
+
+    const idempotencyKey = `PAY-${billNumber}-${Date.now()}`;
+    const now = new Date().toISOString();
+
+    const saleItems: SaleItem[] = cart.map((line) => {
+      const lineTotal = line.product.selling_price * line.quantity - line.discount;
+      const unitCost = line.product.purchase_price || line.product.selling_price * 0.8;
+      const lineCost = unitCost * line.quantity;
+      const lineProfit = lineTotal - lineCost;
+      const gstRate = line.product.gst_rate || 0;
+      const taxAmt = gstRate > 0 ? (lineTotal * gstRate) / (100 + gstRate) : 0;
+
+      return {
+        product_id: line.product.id!,
+        product_name_snapshot: line.product.name,
+        barcode_snapshot: line.barcode,
+        quantity: line.quantity,
+        unit: line.product.unit,
+        selling_price: line.product.selling_price,
+        purchase_cost_snapshot: unitCost,
+        discount: line.discount,
+        tax_rate: gstRate,
+        tax_amount: Number(taxAmt.toFixed(2)),
+        line_total: Number(lineTotal.toFixed(2)),
+        line_cost: Number(lineCost.toFixed(2)),
+        line_profit: Number(lineProfit.toFixed(2)),
+      };
+    });
+
+    const totalCogs = saleItems.reduce((acc, item) => acc + item.line_cost, 0);
+    const grossProfit = grandTotal - totalCogs;
+
+    const saleRecord: Omit<Sale, 'id'> = {
+      invoice_number: billNumber,
+      customer_id: checkoutData.customerId,
+      customer_name: checkoutData.customerName,
+      customer_phone: checkoutData.customerPhone,
+      subtotal: Number(subtotal.toFixed(2)),
+      discount: Number(billDiscount.toFixed(2)),
+      taxable_amount: Number((grandTotal - totalGST).toFixed(2)),
+      tax_amount: Number(totalGST.toFixed(2)),
+      total_amount: Number(grandTotal.toFixed(2)),
+      amount_received: checkoutData.amountReceived,
+      change_returned: checkoutData.changeReturned,
+      cost_of_goods_sold: Number(totalCogs.toFixed(2)),
+      gross_profit: Number(grossProfit.toFixed(2)),
+      payment_method: checkoutData.paymentMethod,
+      payment_status: 'paid',
+      sale_status: 'completed',
+      idempotency_key: idempotencyKey,
+      items: saleItems,
+      created_at: now,
+    };
+
+    try {
+      const completed = await processAtomicCheckout(saleRecord);
+      setCompletedSale(completed);
+      setIsCheckoutOpen(false);
+      setIsReceiptOpen(true);
+    } catch (err) {
+      console.error("Checkout transaction error:", err);
+      alert("Failed to commit sale. Please try again.");
+    }
+  };
+
+  const startNextBill = () => {
+    setCart([]);
+    setBillDiscount(0);
+    setBillNumber(generateInvoiceNumber());
+    setCompletedSale(null);
+    setIsReceiptOpen(false);
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-3">
+      {/* Top Bar with Bill # and Quick Stats */}
+      <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs">
+            POS
+          </div>
+          <div>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Current Bill</span>
+            <span className="text-xs sm:text-sm font-mono font-bold text-slate-800">{billNumber}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {cart.length > 0 && (
+            <button
+              onClick={clearCart}
+              className="text-xs text-red-600 hover:text-red-700 font-semibold px-2.5 py-1.5 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{t.clearCart}</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => setIsScannerOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 active:scale-95 transition-all"
+          >
+            <ScanBarcode className="w-4 h-4" />
+            <span>{t.scanBarcode}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Quick Test Barcodes Drawer (Convenient instant testing) */}
+      <TestBarcodesDrawer onSelectBarcode={(code) => handleBarcodeScanned(code)} />
+
+      {/* Product Search Bar */}
+      <div className="relative">
+        <div className="relative flex items-center">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+          <input
+            type="text"
+            placeholder={t.searchProduct}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-10 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 text-slate-400 hover:text-slate-600 p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Search Results Dropdown */}
+        {searchResults.length > 0 && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-xl border border-slate-200 z-30 max-h-64 overflow-y-auto divide-y divide-slate-100">
+            {searchResults.map((p) => {
+              const stock = stockMap.get(p.id!) ?? 0;
+              return (
+                <div
+                  key={p.id}
+                  onClick={() => {
+                    addProductToCart(p);
+                    setSearchQuery('');
+                  }}
+                  className="p-3 hover:bg-emerald-50 cursor-pointer flex items-center justify-between transition-colors"
+                >
+                  <div>
+                    <p className="text-xs font-bold text-slate-800">{p.name}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {p.category} • SKU: {p.sku || 'N/A'} • Stock: <span className={stock > 5 ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-bold'}>{stock} {p.unit}</span>
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-black text-emerald-700">{formatCurrency(p.selling_price)}</p>
+                    {p.mrp && p.mrp > p.selling_price && (
+                      <p className="text-[10px] text-slate-400 line-through">MRP {formatCurrency(p.mrp)}</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Cart Container */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col min-h-[350px]">
+        {/* Cart Header */}
+        <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
+          <span>{t.itemCount} ({cart.length})</span>
+          <span>{t.lineTotal}</span>
+        </div>
+
+        {/* Cart Items List */}
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          {cart.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
+              <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 mb-3">
+                <ShoppingCart className="w-8 h-8" />
+              </div>
+              <h4 className="font-bold text-sm text-slate-800">{t.cartEmptyTitle}</h4>
+              <p className="text-xs text-slate-500 max-w-xs mt-1">{t.cartEmptySubtitle}</p>
+            </div>
+          ) : (
+            cart.map((line, idx) => {
+              const lineTotal = line.product.selling_price * line.quantity - line.discount;
+              const isLowStock = line.availableStock < line.quantity;
+
+              return (
+                <div key={idx} className="p-3 sm:p-4 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                        {line.product.name}
+                      </p>
+                      {isLowStock && (
+                        <span
+                          title={`Stock is ${line.availableStock} ${line.product.unit}`}
+                          className="flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Low Stock ({line.availableStock})</span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      <span className="font-semibold text-emerald-700">{formatCurrency(line.product.selling_price)}</span>
+                      <span className="text-[11px] text-slate-400"> / {line.product.unit}</span>
+                      {line.barcode && <span className="font-mono text-[10px] ml-2 text-slate-400">#{line.barcode}</span>}
+                    </p>
+                  </div>
+
+                  {/* Quantity Stepper */}
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(idx, line.quantity - 1)}
+                      className="w-7 h-7 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-95 transition-all"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      min="1"
+                      value={line.quantity}
+                      onChange={(e) => updateQuantity(idx, parseInt(e.target.value) || 1)}
+                      className="w-10 text-center font-bold text-xs bg-transparent focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(idx, line.quantity + 1)}
+                      className="w-7 h-7 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-95 transition-all"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Line Total & Remove */}
+                  <div className="flex items-center gap-3 text-right shrink-0">
+                    <div>
+                      <p className="text-xs sm:text-sm font-black text-slate-900">
+                        {formatCurrency(lineTotal)}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => removeItem(idx)}
+                      className="p-1.5 text-slate-300 hover:text-red-600 rounded-lg transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Bill Summary & Fixed Checkout Bar */}
+        {cart.length > 0 && (
+          <div className="bg-slate-50 p-4 border-t border-slate-200 space-y-3">
+            <div className="space-y-1.5 text-xs text-slate-600">
+              <div className="flex justify-between">
+                <span>{t.subtotal}</span>
+                <span className="font-semibold text-slate-800">{formatCurrency(subtotal)}</span>
+              </div>
+
+              {/* Bill Discount toggle/input */}
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowDiscountInput(!showDiscountInput)}
+                  className="text-xs text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>{t.billDiscount} {billDiscount > 0 ? `(-${formatCurrency(billDiscount)})` : '+ Add'}</span>
+                </button>
+                {showDiscountInput && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400 font-bold">₹</span>
+                    <input
+                      type="number"
+                      placeholder="0"
+                      value={billDiscount || ''}
+                      onChange={(e) => setBillDiscount(parseFloat(e.target.value) || 0)}
+                      className="w-20 px-2 py-0.5 text-xs border border-slate-300 rounded focus:ring-1 focus:ring-emerald-500 focus:outline-none font-bold"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {settings?.is_gst_registered && (
+                <div className="flex justify-between text-slate-500">
+                  <span>{t.tax} (Included)</span>
+                  <span>{formatCurrency(totalGST)}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Prominent Checkout Button */}
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                  {t.grandTotal}
+                </span>
+                <span className="text-2xl font-black text-slate-900 leading-tight">
+                  {formatCurrency(grandTotal)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsCheckoutOpen(true)}
+                className="flex-1 max-w-xs py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all"
+              >
+                <CheckCircle2 className="w-5 h-5" />
+                <span>{t.checkout}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Camera Barcode Scanner Modal */}
+      <BarcodeScannerModal
+        isOpen={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onScanSuccess={(code) => {
+          setIsScannerOpen(false);
+          handleBarcodeScanned(code);
+        }}
+      />
+
+      {/* Unknown Barcode Quick Add Modal */}
+      <QuickProductModal
+        isOpen={isQuickAddOpen}
+        prefilledBarcode={unknownBarcode}
+        onClose={() => {
+          setIsQuickAddOpen(false);
+          setUnknownBarcode('');
+        }}
+        onProductCreated={({ product, barcode, currentStock }) => {
+          addProductToCart(product, barcode);
+        }}
+      />
+
+      {/* Checkout Modal */}
+      <CheckoutModal
+        isOpen={isCheckoutOpen}
+        totalAmount={grandTotal}
+        onClose={() => setIsCheckoutOpen(false)}
+        onCompleteCheckout={handleFinalCheckout}
+      />
+
+      {/* Receipt & Thermal Print Modal */}
+      <ReceiptModal
+        isOpen={isReceiptOpen}
+        sale={completedSale}
+        onClose={() => setIsReceiptOpen(false)}
+        onNewBill={startNextBill}
+      />
+    </div>
+  );
+}
