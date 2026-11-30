@@ -85,48 +85,55 @@ export function CompactBarcodeScanner({
         });
         scannerRef.current = html5QrCode;
 
-        // Camera configuration for high-speed instant recognition
-        const cameraConfig = {
-          facingMode: { ideal: facingMode },
-        };
-
         // Scan configuration: 25 FPS for ultra-responsive frame evaluation
         // Generous qrbox so barcodes are detected instantly across wide angles
-        await html5QrCode.start(
-          cameraConfig,
-          {
-            fps: 25,
-            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-              // Wide generous scanning box covering 85% width and 70% height
-              const width = Math.max(260, Math.min(Math.floor(viewfinderWidth * 0.88), 360));
-              const height = Math.max(150, Math.min(Math.floor(viewfinderHeight * 0.70), 220));
-              return { width, height };
-            },
-            // Note: Do NOT constrain aspectRatio to 16:9 as it forces software downsampling
+        const scanConfig = {
+          fps: 25,
+          qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+            // Wide generous scanning box covering 85% width and 70% height
+            const width = Math.max(260, Math.min(Math.floor(viewfinderWidth * 0.88), 360));
+            const height = Math.max(150, Math.min(Math.floor(viewfinderHeight * 0.70), 220));
+            return { width, height };
           },
-          (decodedText) => {
-            const now = Date.now();
-            const code = decodedText.trim();
-            if (!code) return;
+        };
 
-            // Ultra-fast debounce: 800ms for exact same barcode, 200ms for different barcode
-            const isSameCode = code === lastScanCodeRef.current;
-            const cooldown = isSameCode ? 800 : 200;
+        const onFrameScanned = (decodedText: string) => {
+          const now = Date.now();
+          const code = decodedText.trim();
+          if (!code) return;
 
-            if (now - lastScanTimeRef.current < cooldown) {
-              return;
-            }
+          // Ultra-fast debounce: 800ms for exact same barcode, 200ms for different barcode
+          const isSameCode = code === lastScanCodeRef.current;
+          const cooldown = isSameCode ? 800 : 200;
 
-            lastScanCodeRef.current = code;
-            lastScanTimeRef.current = now;
-
-            sound.playSuccessBeep();
-            onScanSuccess(code);
-          },
-          () => {
-            // Frame scanned without barcode match - keep continuous scan live
+          if (now - lastScanTimeRef.current < cooldown) {
+            return;
           }
-        );
+
+          lastScanCodeRef.current = code;
+          lastScanTimeRef.current = now;
+
+          sound.playSuccessBeep();
+          onScanSuccess(code);
+        };
+
+        try {
+          await html5QrCode.start(
+            { facingMode },
+            scanConfig,
+            onFrameScanned,
+            () => {}
+          );
+        } catch (initialErr) {
+          // Fallback if rear camera is unavailable on device/laptop
+          console.warn("Rear camera unavailable, falling back to user camera:", initialErr);
+          await html5QrCode.start(
+            { facingMode: "user" },
+            scanConfig,
+            onFrameScanned,
+            () => {}
+          );
+        }
 
         if (isMounted) {
           setIsInitializing(false);
