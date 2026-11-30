@@ -419,6 +419,10 @@ export default function BillingPage() {
       setCompletedSale(completed);
       setIsCheckoutOpen(false);
       setIsReceiptOpen(true);
+      // Clear cart immediately so the background is reset for next bill
+      setCart([]);
+      setBillDiscount(0);
+      setBillNumber(generateInvoiceNumber());
       // Sync completed transaction to Supabase cloud in background
       syncSaleToSupabase(completed).catch((syncErr) => {
         console.warn("Background Supabase sale sync notification:", syncErr);
@@ -825,7 +829,7 @@ export default function BillingPage() {
       <ReceiptModal
         isOpen={isReceiptOpen}
         sale={completedSale}
-        onClose={() => setIsReceiptOpen(false)}
+        onClose={startNextBill}
         onNewBill={startNextBill}
       />
 

@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/context';
 import { formatCurrency, formatDateTime } from '@/lib/formatters';
-import { db } from '@/lib/db';
+import { db, processAtomicReturn } from '@/lib/db';
+import { syncReturnToSupabase } from '@/lib/supabase/syncService';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Sale, SaleItem } from '@/types';
 import { ReceiptModal } from '@/components/billing/ReceiptModal';
@@ -76,63 +77,27 @@ export default function SalesHistoryPage() {
 
     const itemsToReturn = returnItemIndices.map((idx) => returnModalSale.items[idx]);
     const totalRefund = itemsToReturn.reduce((acc, it) => acc + it.line_total, 0);
-    const now = new Date().toISOString();
 
-    await db.transaction('rw', [db.sales, db.inventory, db.stock_movements, db.returns], async () => {
-      // 1. Insert return record
-      await db.returns.add({
-        sale_id: returnModalSale.id!,
-        invoice_number: returnModalSale.invoice_number,
-        refund_amount: totalRefund,
-        refund_method: refundMethod,
+    try {
+      const returnRecord = await processAtomicReturn({
+        sale: returnModalSale,
+        itemsToReturn,
+        refundMethod,
         reason: returnReason,
-        items: itemsToReturn.map((it) => ({
-          sale_item_id: it.id || 0,
-          product_id: it.product_id,
-          product_name: it.product_name_snapshot,
-          quantity_returned: it.quantity,
-          refund_amount: it.line_total,
-          cost_reversed: it.line_cost,
-          restock: restockGoods,
-          reason: returnReason,
-        })),
-        created_at: now,
+        restockGoods,
       });
 
-      // 2. Restock only goods confirmed as saleable
-      if (restockGoods) {
-        for (const it of itemsToReturn) {
-          const inv = await db.inventory.where('product_id').equals(it.product_id).first();
-          if (inv) {
-            const newQty = inv.quantity + it.quantity;
-            await db.inventory.update(inv.id!, {
-              quantity: newQty,
-              updated_at: now,
-            });
-
-            await db.stock_movements.add({
-              product_id: it.product_id,
-              movement_type: 'return_restock',
-              quantity_change: it.quantity,
-              balance_after: newQty,
-              reference_type: 'return',
-              reference_id: returnModalSale.id,
-              reason: `Restocked from return of Invoice ${returnModalSale.invoice_number}`,
-              created_at: now,
-            });
-          }
-        }
-      }
-
-      // 3. Update original sale status
-      const isFull = returnItemIndices.length === returnModalSale.items.length;
-      await db.sales.update(returnModalSale.id!, {
-        sale_status: isFull ? 'returned' : 'partially_returned',
+      // Background cloud sync
+      syncReturnToSupabase(returnRecord, returnModalSale).catch((err) => {
+        console.warn("Background return sync notice:", err);
       });
-    });
 
-    setReturnModalSale(null);
-    alert(`Return processed! ${formatCurrency(totalRefund)} recorded as refund.`);
+      setReturnModalSale(null);
+      alert(`Return processed! ${formatCurrency(totalRefund)} recorded as refund.`);
+    } catch (err) {
+      console.error("Return transaction error:", err);
+      alert("Failed to process return. Please try again.");
+    }
   };
 
   return (

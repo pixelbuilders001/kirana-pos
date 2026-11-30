@@ -340,6 +340,137 @@ export async function processPurchaseInward(purchaseData: Omit<Purchase, 'id'>):
 }
 
 /**
+ * Process Customer Return / Refund transactionally:
+ * 1. Saves return record with valid UUID
+ * 2. Restocks saleable items back into inventory
+ * 3. Appends return_restock movements
+ * 4. Updates sale_status on original sale ('returned' | 'partially_returned')
+ * 5. If credit_note or original sale on credit, adjusts customer's Udhaar balance & ledger
+ */
+export async function processAtomicReturn(params: {
+  sale: Sale;
+  itemsToReturn: Array<{
+    id?: number | string;
+    sale_item_id?: number | string;
+    product_id: number | string;
+    product_name_snapshot: string;
+    quantity: number;
+    unit: any;
+    selling_price: number;
+    purchase_cost_snapshot?: number;
+    line_total: number;
+    line_cost: number;
+  }>;
+  refundMethod: 'cash' | 'upi' | 'credit_note';
+  reason: string;
+  restockGoods: boolean;
+}): Promise<ReturnRecord> {
+  const returnId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const totalRefund = params.itemsToReturn.reduce((acc, it) => acc + it.line_total, 0);
+
+  const returnRecord: ReturnRecord = {
+    id: returnId,
+    sale_id: params.sale.id!,
+    invoice_number: params.sale.invoice_number,
+    refund_amount: Number(totalRefund.toFixed(2)),
+    refund_method: params.refundMethod,
+    reason: params.reason,
+    items: params.itemsToReturn.map((it) => ({
+      id: crypto.randomUUID(),
+      return_id: returnId,
+      sale_item_id: it.id || it.sale_item_id,
+      product_id: it.product_id,
+      product_name: it.product_name_snapshot,
+      quantity_returned: it.quantity,
+      refund_amount: Number(it.line_total.toFixed(2)),
+      cost_reversed: Number(it.line_cost.toFixed(2)),
+      restock: params.restockGoods,
+      reason: params.reason,
+    })),
+    created_at: now,
+  };
+
+  await db.transaction('rw', [
+    db.sales,
+    db.inventory,
+    db.stock_movements,
+    db.returns,
+    db.customers,
+    db.customer_ledger,
+  ], async () => {
+    // 1. Put return record with UUID
+    await db.returns.put(returnRecord);
+
+    // 2. Restock goods back into inventory if confirmed saleable
+    if (params.restockGoods) {
+      for (const it of params.itemsToReturn) {
+        const inv = await db.inventory.where('product_id').equals(it.product_id).first();
+        const currentStock = inv ? inv.quantity : 0;
+        const newStock = currentStock + it.quantity;
+
+        if (inv) {
+          await db.inventory.update(inv.id!, {
+            quantity: newStock,
+            updated_at: now,
+          });
+        } else {
+          await db.inventory.put({
+            id: crypto.randomUUID(),
+            product_id: it.product_id,
+            quantity: newStock,
+            updated_at: now,
+          });
+        }
+
+        await db.stock_movements.put({
+          id: crypto.randomUUID(),
+          product_id: it.product_id,
+          movement_type: 'return_restock',
+          quantity_change: it.quantity,
+          balance_after: newStock,
+          reference_type: 'return',
+          reference_id: returnId,
+          reason: `Restocked from return of Invoice ${params.sale.invoice_number}`,
+          created_at: now,
+        });
+      }
+    }
+
+    // 3. Update original sale status
+    const isFull = params.itemsToReturn.length === params.sale.items.length;
+    await db.sales.update(params.sale.id!, {
+      sale_status: isFull ? 'returned' : 'partially_returned',
+    });
+
+    // 4. If credit_note or original sale was on Credit, reduce customer Udhaar
+    if (params.sale.customer_id && (params.refundMethod === 'credit_note' || params.sale.payment_method === 'credit')) {
+      const customer = await db.customers.get(params.sale.customer_id);
+      if (customer) {
+        const newBalance = Math.max(0, Number(customer.current_balance || 0) - totalRefund);
+        await db.customers.update(customer.id!, {
+          current_balance: newBalance,
+        });
+
+        await db.customer_ledger.put({
+          id: crypto.randomUUID(),
+          customer_id: customer.id!,
+          type: 'adjustment',
+          amount: -totalRefund,
+          balance_after: newBalance,
+          reference_type: 'adjustment',
+          reference_id: returnId,
+          notes: `Return refund for #${params.sale.invoice_number}`,
+          created_at: now,
+        });
+      }
+    }
+  });
+
+  return returnRecord;
+}
+
+/**
  * Record Udhaar / Customer Payment Received
  */
 export async function recordCustomerPayment(

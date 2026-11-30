@@ -9,6 +9,7 @@ import {
   CustomerLedgerEntry,
   Expense,
   Sale,
+  ReturnRecord,
   StoreSettings,
 } from '@/types';
 
@@ -63,13 +64,23 @@ export async function pullAllFromSupabase(): Promise<{ success: boolean; message
       .select('*')
       .order('date', { ascending: false });
 
-    // 8. Fetch sales
+    // 8. Fetch sales and sale items
     const { data: salesData } = await supabase
       .from('sales')
       .select('*')
       .order('created_at', { ascending: false });
 
-    // 9. Fetch settings
+    const { data: saleItemsData } = await supabase
+      .from('sale_items')
+      .select('*');
+
+    // 9. Fetch returns
+    const { data: returnsData } = await supabase
+      .from('returns')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    // 10. Fetch settings
     const { data: settingsData } = await supabase
       .from('store_settings')
       .select('*')
@@ -86,6 +97,7 @@ export async function pullAllFromSupabase(): Promise<{ success: boolean; message
       db.customer_ledger,
       db.expenses,
       db.sales,
+      db.returns,
       db.settings,
     ], async () => {
       if (productsData && productsData.length > 0) {
@@ -161,6 +173,28 @@ export async function pullAllFromSupabase(): Promise<{ success: boolean; message
       }
 
       if (salesData && salesData.length > 0) {
+        // Group sale_items by sale_id
+        const itemsBySaleId = new Map<string, any[]>();
+        if (saleItemsData && saleItemsData.length > 0) {
+          for (const it of saleItemsData) {
+            const sid = String(it.sale_id);
+            const list = itemsBySaleId.get(sid) || [];
+            list.push({
+              ...it,
+              quantity: Number(it.quantity) || 1,
+              selling_price: Number(it.selling_price) || 0,
+              purchase_cost_snapshot: Number(it.purchase_cost_snapshot) || 0,
+              discount: Number(it.discount) || 0,
+              tax_rate: Number(it.tax_rate) || 0,
+              tax_amount: Number(it.tax_amount) || 0,
+              line_total: Number(it.line_total) || 0,
+              line_cost: Number(it.line_cost) || 0,
+              line_profit: Number(it.line_profit) || 0,
+            });
+            itemsBySaleId.set(sid, list);
+          }
+        }
+
         await db.sales.clear();
         await db.sales.bulkPut(
           salesData.map((s) => ({
@@ -174,6 +208,17 @@ export async function pullAllFromSupabase(): Promise<{ success: boolean; message
             change_returned: Number(s.change_returned) || 0,
             cost_of_goods_sold: Number(s.cost_of_goods_sold) || 0,
             gross_profit: Number(s.gross_profit) || 0,
+            items: itemsBySaleId.get(String(s.id)) || [],
+          }))
+        );
+      }
+
+      if (returnsData && returnsData.length > 0) {
+        await db.returns.clear();
+        await db.returns.bulkPut(
+          returnsData.map((r) => ({
+            ...r,
+            refund_amount: Number(r.refund_amount) || 0,
             items: [],
           }))
         );
@@ -543,6 +588,91 @@ export async function syncSaleToSupabase(sale: any): Promise<boolean> {
     return true;
   } catch (err) {
     console.warn('Supabase syncSale error:', err);
+    return false;
+  }
+}
+
+/**
+ * Sync a customer return / exchange to Supabase returns and return_items
+ */
+export async function syncReturnToSupabase(
+  returnRecord: ReturnRecord,
+  originalSale?: Sale
+): Promise<boolean> {
+  try {
+    const { data: retRow, error: retErr } = await supabase
+      .from('returns')
+      .insert({
+        id: returnRecord.id,
+        sale_id: returnRecord.sale_id,
+        invoice_number: returnRecord.invoice_number,
+        refund_amount: returnRecord.refund_amount,
+        refund_method: returnRecord.refund_method,
+        reason: returnRecord.reason,
+        created_at: returnRecord.created_at,
+      })
+      .select()
+      .single();
+
+    if (retErr) {
+      console.warn('Failed to sync return to Supabase:', retErr.message);
+      return false;
+    }
+
+    if (returnRecord.items && returnRecord.items.length > 0 && retRow) {
+      const itemsToInsert = returnRecord.items.map((it) => ({
+        return_id: retRow.id,
+        product_id: it.product_id,
+        product_name: it.product_name,
+        quantity_returned: it.quantity_returned,
+        refund_amount: it.refund_amount,
+        cost_reversed: it.cost_reversed,
+        restock: it.restock,
+        reason: it.reason,
+      }));
+      await supabase.from('return_items').insert(itemsToInsert);
+    }
+
+    // Update sale_status in Supabase sales table
+    if (originalSale) {
+      const isFull = returnRecord.items.length === originalSale.items.length;
+      await supabase
+        .from('sales')
+        .update({ sale_status: isFull ? 'returned' : 'partially_returned' })
+        .eq('id', returnRecord.sale_id);
+
+      // Adjust customer balance in Supabase if credit
+      if (originalSale.customer_id && (returnRecord.refund_method === 'credit_note' || originalSale.payment_method === 'credit')) {
+        const { data: custData } = await supabase
+          .from('customers')
+          .select('current_balance')
+          .eq('id', originalSale.customer_id)
+          .maybeSingle();
+
+        if (custData) {
+          const newBal = Math.max(0, Number(custData.current_balance || 0) - returnRecord.refund_amount);
+          await supabase
+            .from('customers')
+            .update({ current_balance: newBal, updated_at: new Date().toISOString() })
+            .eq('id', originalSale.customer_id);
+
+          await supabase.from('customer_ledger').insert({
+            customer_id: originalSale.customer_id,
+            type: 'adjustment',
+            amount: -returnRecord.refund_amount,
+            balance_after: newBal,
+            reference_type: 'adjustment',
+            reference_id: retRow.id,
+            notes: `Return refund for #${returnRecord.invoice_number}`,
+            created_at: returnRecord.created_at,
+          });
+        }
+      }
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('Supabase syncReturn error:', err);
     return false;
   }
 }
