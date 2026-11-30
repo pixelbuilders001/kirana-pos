@@ -29,6 +29,7 @@ import { CheckoutModal } from '@/components/billing/CheckoutModal';
 import { ReceiptModal } from '@/components/billing/ReceiptModal';
 import { LooseItemCalculatorModal } from '@/components/billing/LooseItemCalculatorModal';
 import { LooseItemsDrawer } from '@/components/billing/LooseItemsDrawer';
+import { syncSaleToSupabase } from '@/lib/supabase/syncService';
 
 interface CartLine {
   product: Product;
@@ -373,6 +374,10 @@ export default function BillingPage() {
       setCompletedSale(completed);
       setIsCheckoutOpen(false);
       setIsReceiptOpen(true);
+      // Sync completed transaction to Supabase cloud in background
+      syncSaleToSupabase(completed).catch((syncErr) => {
+        console.warn("Background Supabase sale sync notification:", syncErr);
+      });
     } catch (err) {
       console.error("Checkout transaction error:", err);
       alert("Failed to commit sale. Please try again.");

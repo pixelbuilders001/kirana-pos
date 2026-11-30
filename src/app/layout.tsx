@@ -7,6 +7,7 @@ import { Header } from '@/components/layout/Header';
 import { BottomNav } from '@/components/layout/BottomNav';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { initializeDatabase } from '@/lib/db';
+import { seedSupabaseIfEmpty } from '@/lib/supabase/syncService';
 
 export default function RootLayout({
   children,
@@ -17,7 +18,11 @@ export default function RootLayout({
 
   useEffect(() => {
     initializeDatabase()
-      .then(() => setDbReady(true))
+      .then(() => {
+        setDbReady(true);
+        // Async background sync with Supabase cloud
+        seedSupabaseIfEmpty().catch((e) => console.warn('Supabase background sync notice:', e));
+      })
       .catch((err) => {
         console.error("Failed to initialize database:", err);
         setDbReady(true);
