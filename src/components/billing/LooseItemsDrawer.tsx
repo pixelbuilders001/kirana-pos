@@ -64,11 +64,34 @@ export function LooseItemsDrawer({
     });
   }, [looseProducts, selectedCategory, search]);
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-end bg-black/70 backdrop-blur-xs">
-      <div className="bg-white w-full max-w-md h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-end ${
+        isOpen ? 'visible pointer-events-auto' : 'invisible pointer-events-none'
+      }`}
+      style={{
+        transition: isOpen ? 'visibility 0s ease' : 'visibility 0s ease 320ms',
+      }}
+      aria-hidden={!isOpen}
+    >
+      {/* Backdrop with smooth fade */}
+      <div
+        onClick={onClose}
+        className={`fixed inset-0 bg-black/70 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+          isOpen ? 'opacity-100' : 'opacity-0'
+        }`}
+        aria-hidden="true"
+      />
+
+      {/* Drawer Panel with smooth slide-in from right */}
+      <div
+        className={`bg-white w-full max-w-md h-full shadow-2xl flex flex-col z-10 transition-transform duration-300 ease-out transform ${
+          isOpen ? 'translate-x-0' : 'translate-x-full'
+        }`}
+        style={{
+          transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+      >
         {/* Drawer Header */}
         <div className="bg-slate-900 text-white p-4 flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center gap-2">

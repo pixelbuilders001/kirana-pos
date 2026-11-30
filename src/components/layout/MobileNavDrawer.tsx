@@ -57,7 +57,7 @@ export function MobileNavDrawer() {
     };
   }, [isMobileDrawerOpen]);
 
-  if (!isMobileDrawerOpen) return null;
+  // Keep drawer mounted to allow smooth slide-out and fade-out transitions
 
   const navMenuItems = [
     {
@@ -144,16 +144,35 @@ export function MobileNavDrawer() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 lg:hidden">
-      {/* Backdrop with fade-in */}
+    <div
+      className={`fixed inset-0 z-50 lg:hidden ${
+        isMobileDrawerOpen ? 'visible pointer-events-auto' : 'invisible pointer-events-none'
+      }`}
+      style={{
+        transition: isMobileDrawerOpen
+          ? 'visibility 0s ease'
+          : 'visibility 0s ease 320ms',
+      }}
+      aria-hidden={!isMobileDrawerOpen}
+    >
+      {/* Backdrop with smooth fade */}
       <div
         onClick={closeMobileDrawer}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+        className={`fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+          isMobileDrawerOpen ? 'opacity-100' : 'opacity-0'
+        }`}
         aria-hidden="true"
       />
 
-      {/* Slide-over Drawer Menu */}
-      <div className="fixed inset-y-0 left-0 w-[84vw] max-w-sm bg-white shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200 overflow-hidden">
+      {/* Slide-over Drawer Menu with smooth slide-in and slide-out */}
+      <div
+        className={`fixed inset-y-0 left-0 w-[84vw] max-w-sm bg-white shadow-2xl flex flex-col z-10 transition-transform duration-300 ease-out transform ${
+          isMobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'
+        } overflow-hidden`}
+        style={{
+          transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+      >
         
         {/* Drawer Header */}
         <div className="p-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between shrink-0 shadow-sm">
