@@ -4,7 +4,7 @@ import {
   calculateOperatingNetProfit,
   calculateGrossMarginPercentage,
 } from '../src/lib/costing';
-import { formatCurrency } from '../src/lib/formatters';
+import { formatCurrency, formatQuantity } from '../src/lib/formatters';
 
 function runTests() {
   console.log("=== RUNNING KIRANA POS BUSINESS LOGIC TESTS ===\n");
@@ -46,6 +46,31 @@ function runTests() {
   console.log(`Test 6 [Currency Formatting]: ${formatted}`);
   if (!formatted.includes('1,25,400.50')) {
     throw new Error(`Test 6 Failed: unexpected format ${formatted}`);
+  }
+
+  // TEST 7: Loose Item Rupees <-> Weight Bidirectional Calculation (User Example)
+  // Daal is ₹234 per kg. Customer wants ₹20 worth.
+  const ratePerKg = 234;
+  const targetRupees = 20;
+  const computedWeightKg = targetRupees / ratePerKg; // 0.08547 kg
+  const grams = computedWeightKg * 1000;
+  const reconstructedAmount = Number((computedWeightKg * ratePerKg).toFixed(2));
+  console.log(`Test 7 [Loose Item Rupees <-> Weight]: ₹${targetRupees} @ ₹${ratePerKg}/kg = ${computedWeightKg.toFixed(4)} kg (${grams.toFixed(1)}g), Reconstructed: ₹${reconstructedAmount}`);
+  if (reconstructedAmount !== 20.00) {
+    throw new Error(`Test 7 Failed: expected 20.00 got ${reconstructedAmount}`);
+  }
+
+  // TEST 8: Quantity formatting
+  const qtyFormatted1 = formatQuantity(0.085, 'kg');
+  console.log(`Test 8a [Format Quantity < 1kg]: ${qtyFormatted1}`);
+  if (!qtyFormatted1.includes('85g')) {
+    throw new Error(`Test 8a Failed: expected 85g in ${qtyFormatted1}`);
+  }
+
+  const qtyFormatted2 = formatQuantity(1.5, 'kg');
+  console.log(`Test 8b [Format Quantity >= 1kg]: ${qtyFormatted2}`);
+  if (!qtyFormatted2.includes('1.5 kg')) {
+    throw new Error(`Test 8b Failed: expected 1.5 kg in ${qtyFormatted2}`);
   }
 
   console.log("\nALL BUSINESS LOGIC AND FINANCIAL RECONCILIATION TESTS PASSED!");

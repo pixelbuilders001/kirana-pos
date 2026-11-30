@@ -15,9 +15,10 @@ import {
   Barcode as BarcodeIcon,
   Tag,
   AlertTriangle,
+  Scale,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/context';
-import { formatCurrency, generateInvoiceNumber } from '@/lib/formatters';
+import { formatCurrency, formatQuantity, generateInvoiceNumber } from '@/lib/formatters';
 import { db, lookupProductByBarcode, processAtomicCheckout } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Product, SaleItem, Sale, PaymentMethod } from '@/types';
@@ -27,6 +28,8 @@ import { QuickProductModal } from '@/components/billing/QuickProductModal';
 import { CheckoutModal } from '@/components/billing/CheckoutModal';
 import { ReceiptModal } from '@/components/billing/ReceiptModal';
 import { TestBarcodesDrawer } from '@/components/billing/TestBarcodesDrawer';
+import { LooseItemCalculatorModal } from '@/components/billing/LooseItemCalculatorModal';
+import { LooseItemsDrawer } from '@/components/billing/LooseItemsDrawer';
 
 interface CartLine {
   product: Product;
@@ -53,6 +56,13 @@ export default function BillingPage() {
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
 
+  // Loose Items & Bidirectional Weight <-> Amount Calculator state
+  const [isLooseDrawerOpen, setIsLooseDrawerOpen] = useState(false);
+  const [isLooseCalculatorOpen, setIsLooseCalculatorOpen] = useState(false);
+  const [selectedLooseProduct, setSelectedLooseProduct] = useState<Product | null>(null);
+  const [calculatorInitialQty, setCalculatorInitialQty] = useState<number>(1);
+  const [editingCartIndex, setEditingCartIndex] = useState<number | null>(null);
+
   // Hardware Scanner buffer ref
   const scannerBufferRef = useRef<string>('');
   const scannerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -74,18 +84,20 @@ export default function BillingPage() {
     setBillNumber(generateInvoiceNumber());
   }, []);
 
-  // Add product to cart helper
-  const addProductToCart = useCallback((product: Product, barcode?: string) => {
+  // Add product to cart helper (supports fractional quantities for loose items)
+  const addProductToCart = useCallback((product: Product, barcode?: string, customQty?: number) => {
     sound.playSuccessBeep();
     setCart((prevCart) => {
       const existingIndex = prevCart.findIndex((item) => item.product.id === product.id);
       const stock = stockMap.get(product.id!) ?? 0;
+      const qtyToAdd = customQty !== undefined ? customQty : 1;
 
       if (existingIndex > -1) {
         const updated = [...prevCart];
+        const newQty = Number((updated[existingIndex].quantity + qtyToAdd).toFixed(4));
         updated[existingIndex] = {
           ...updated[existingIndex],
-          quantity: updated[existingIndex].quantity + 1,
+          quantity: newQty,
         };
         return updated;
       } else {
@@ -93,7 +105,7 @@ export default function BillingPage() {
           ...prevCart,
           {
             product,
-            quantity: 1,
+            quantity: Number(qtyToAdd.toFixed(4)),
             barcode: barcode || product.sku,
             discount: 0,
             availableStock: stock,
@@ -102,6 +114,37 @@ export default function BillingPage() {
       }
     });
   }, [stockMap]);
+
+  // Open Loose Item Calculator
+  const openCalculatorForProduct = useCallback((product: Product, cartIndex: number | null = null) => {
+    setSelectedLooseProduct(product);
+    setEditingCartIndex(cartIndex);
+    if (cartIndex !== null && cart[cartIndex]) {
+      setCalculatorInitialQty(cart[cartIndex].quantity);
+    } else {
+      setCalculatorInitialQty(1);
+    }
+    setIsLooseCalculatorOpen(true);
+  }, [cart]);
+
+  // Handle Calculator Confirm
+  const handleCalculatorConfirm = useCallback((product: Product, quantity: number) => {
+    sound.playSuccessBeep();
+    if (editingCartIndex !== null && editingCartIndex >= 0) {
+      setCart((prev) => {
+        if (!prev[editingCartIndex]) return prev;
+        const updated = [...prev];
+        updated[editingCartIndex] = {
+          ...updated[editingCartIndex],
+          quantity: Number(quantity.toFixed(4)),
+        };
+        return updated;
+      });
+      setEditingCartIndex(null);
+    } else {
+      addProductToCart(product, undefined, quantity);
+    }
+  }, [editingCartIndex, addProductToCart]);
 
   // Handle barcode scanned from camera or external scanner
   const handleBarcodeScanned = useCallback(async (scannedCode: string) => {
@@ -163,7 +206,7 @@ export default function BillingPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleBarcodeScanned]);
 
-  // Update item quantity
+  // Update item quantity (supports decimals e.g. 0.085 kg)
   const updateQuantity = (index: number, newQty: number) => {
     if (newQty <= 0) {
       removeItem(index);
@@ -171,7 +214,10 @@ export default function BillingPage() {
     }
     setCart((prev) => {
       const updated = [...prev];
-      updated[index].quantity = newQty;
+      updated[index] = {
+        ...updated[index],
+        quantity: Number(newQty.toFixed(4)),
+      };
       return updated;
     });
   };
@@ -328,6 +374,15 @@ export default function BillingPage() {
           )}
 
           <button
+            type="button"
+            onClick={() => setIsLooseDrawerOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-500/20 active:scale-95 transition-all"
+          >
+            <Scale className="w-4 h-4" />
+            <span>Loose Items (खुला सामान)</span>
+          </button>
+
+          <button
             onClick={() => setIsScannerOpen(!isScannerOpen)}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold active:scale-95 transition-all shadow-md ${
               isScannerOpen
@@ -386,7 +441,12 @@ export default function BillingPage() {
                 <div
                   key={p.id}
                   onClick={() => {
-                    addProductToCart(p);
+                    const isLoose = ['kg', 'g', 'litre', 'ml'].includes(p.unit) || p.name.toLowerCase().includes('loose');
+                    if (isLoose) {
+                      openCalculatorForProduct(p);
+                    } else {
+                      addProductToCart(p);
+                    }
                     setSearchQuery('');
                   }}
                   className="p-3 hover:bg-emerald-50 cursor-pointer flex items-center justify-between transition-colors"
@@ -450,36 +510,62 @@ export default function BillingPage() {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-emerald-700">{formatCurrency(line.product.selling_price)}</span>
-                      <span className="text-[11px] text-slate-400"> / {line.product.unit}</span>
-                      {line.barcode && <span className="font-mono text-[10px] ml-2 text-slate-400">#{line.barcode}</span>}
+                      <span className="text-[11px] text-slate-400">/ {line.product.unit}</span>
+                      <span className="font-mono text-[11px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
+                        {formatQuantity(line.quantity, line.product.unit)}
+                      </span>
+                      {line.barcode && <span className="font-mono text-[10px] text-slate-400">#{line.barcode}</span>}
                     </p>
                   </div>
 
-                  {/* Quantity Stepper */}
-                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(idx, line.quantity - 1)}
-                      className="w-7 h-7 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-95 transition-all"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      value={line.quantity}
-                      onChange={(e) => updateQuantity(idx, parseInt(e.target.value) || 1)}
-                      className="w-10 text-center font-bold text-xs bg-transparent focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(idx, line.quantity + 1)}
-                      className="w-7 h-7 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-95 transition-all"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
+                  {/* Quantity Actions & Stepper */}
+                  <div className="flex items-center gap-2">
+                    {/* For loose items: Re-calculate Weight / Rupees button */}
+                    {(['kg', 'g', 'litre', 'ml'].includes(line.product.unit) || line.product.name.toLowerCase().includes('loose')) && (
+                      <button
+                        type="button"
+                        onClick={() => openCalculatorForProduct(line.product, idx)}
+                        title="Recalculate Weight / Rupees"
+                        className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold flex items-center gap-1 active:scale-95 transition-all"
+                      >
+                        <Scale className="w-3 h-3 text-amber-600" />
+                        <span className="hidden sm:inline">Weight / ₹</span>
+                      </button>
+                    )}
+
+                    {/* Quantity Stepper */}
+                    <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const step = ['kg', 'litre'].includes(line.product.unit) ? (line.quantity <= 0.1 ? 0.05 : 0.1) : 1;
+                          updateQuantity(idx, Number((line.quantity - step).toFixed(4)));
+                        }}
+                        className="w-7 h-7 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-95 transition-all"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.001"
+                        value={line.quantity}
+                        onChange={(e) => updateQuantity(idx, parseFloat(e.target.value) || 0)}
+                        className="w-14 text-center font-bold font-mono text-xs bg-transparent focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const step = ['kg', 'litre'].includes(line.product.unit) ? 0.1 : 1;
+                          updateQuantity(idx, Number((line.quantity + step).toFixed(4)));
+                        }}
+                        className="w-7 h-7 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-95 transition-all"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Line Total & Remove */}
@@ -595,6 +681,29 @@ export default function BillingPage() {
         sale={completedSale}
         onClose={() => setIsReceiptOpen(false)}
         onNewBill={startNextBill}
+      />
+
+      {/* Loose & Weighable Items Drawer */}
+      <LooseItemsDrawer
+        isOpen={isLooseDrawerOpen}
+        onClose={() => setIsLooseDrawerOpen(false)}
+        products={products}
+        stockMap={stockMap}
+        onSelectProduct={(product) => openCalculatorForProduct(product)}
+      />
+
+      {/* Loose Item Bidirectional Weight <-> Rupees Amount Calculator Modal */}
+      <LooseItemCalculatorModal
+        isOpen={isLooseCalculatorOpen}
+        product={selectedLooseProduct}
+        initialQuantity={calculatorInitialQty}
+        availableStock={selectedLooseProduct?.id ? stockMap.get(selectedLooseProduct.id) ?? 0 : 0}
+        onClose={() => {
+          setIsLooseCalculatorOpen(false);
+          setSelectedLooseProduct(null);
+          setEditingCartIndex(null);
+        }}
+        onConfirm={handleCalculatorConfirm}
       />
     </div>
   );

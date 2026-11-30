@@ -10,7 +10,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { Sale, StoreSettings } from '@/types';
-import { formatCurrency, formatDateTime } from '@/lib/formatters';
+import { formatCurrency, formatDateTime, formatQuantity } from '@/lib/formatters';
 import { db } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 
@@ -44,7 +44,7 @@ export function ReceiptModal({
     let itemsText = sale.items
       .map(
         (it) =>
-          `• ${it.product_name_snapshot} (${it.quantity} ${it.unit}) = ${formatCurrency(it.line_total)}`
+          `• ${it.product_name_snapshot} (${formatQuantity(it.quantity, it.unit)}) = ${formatCurrency(it.line_total)}`
       )
       .join('\n');
 
@@ -179,7 +179,7 @@ export function ReceiptModal({
                       </p>
                     </div>
                     <div className="w-1/4 text-center font-medium">
-                      {item.quantity} {item.unit}
+                      {formatQuantity(item.quantity, item.unit)}
                     </div>
                     <div className="w-1/4 text-right font-bold">
                       {formatCurrency(item.line_total)}

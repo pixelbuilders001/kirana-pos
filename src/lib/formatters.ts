@@ -21,6 +21,31 @@ export function formatNumber(val: number | null | undefined, decimals = 2): stri
   }).format(val);
 }
 
+export function formatQuantity(qty: number | null | undefined, unit: string = 'pcs'): string {
+  if (qty === null || qty === undefined || isNaN(qty)) return `0 ${unit}`;
+  if (unit === 'kg') {
+    if (qty < 1 && qty > 0) {
+      const grams = Math.round(qty * 1000);
+      return `${Number(qty.toFixed(3))} kg (${grams}g)`;
+    }
+    return `${Number(qty.toFixed(3))} kg`;
+  }
+  if (unit === 'litre') {
+    if (qty < 1 && qty > 0) {
+      const ml = Math.round(qty * 1000);
+      return `${Number(qty.toFixed(3))} L (${ml}ml)`;
+    }
+    return `${Number(qty.toFixed(3))} L`;
+  }
+  if (unit === 'g') {
+    return `${Number(qty.toFixed(1))} g`;
+  }
+  if (unit === 'ml') {
+    return `${Number(qty.toFixed(0))} ml`;
+  }
+  return `${Number(qty.toFixed(2))} ${unit}`;
+}
+
 export function formatDate(dateString: string): string {
   if (!dateString) return '';
   const d = new Date(dateString);
