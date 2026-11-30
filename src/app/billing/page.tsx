@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import {
   ScanBarcode,
   Search,
@@ -16,6 +17,7 @@ import {
   Tag,
   AlertTriangle,
   Scale,
+  ArrowLeft,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/context';
 import { formatCurrency, formatQuantity, generateInvoiceNumber } from '@/lib/formatters';
@@ -396,7 +398,16 @@ export default function BillingPage() {
     <div className="max-w-4xl mx-auto space-y-3 pb-28 sm:pb-32">
       {/* Compact Top Action Bar - Clean, uncluttered, no redundant invoice # */}
       <div className="flex items-center justify-between gap-2 py-1">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Link
+            href="/"
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold active:scale-95 transition-all border border-slate-200/80 shadow-xs"
+            title={t.navDashboard}
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-slate-600" />
+            <span>{t.navDashboard}</span>
+          </Link>
+
           <button
             onClick={() => setIsScannerOpen(!isScannerOpen)}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold active:scale-95 transition-all shadow-sm ${
@@ -422,7 +433,7 @@ export default function BillingPage() {
         {cart.length > 0 && (
           <button
             onClick={clearCart}
-            className="text-xs text-red-500 hover:text-red-700 font-medium px-2 py-1 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1"
+            className="text-xs text-red-500 hover:text-red-700 font-medium px-2 py-1 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1 whitespace-nowrap"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>{t.clearCart}</span>
