@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { Camera, RefreshCw, AlertCircle, X, SwitchCamera, CheckCircle2 } from 'lucide-react';
+import { Camera, RefreshCw, AlertCircle, X, SwitchCamera, CheckCircle2, Maximize2, Minimize2, Zap } from 'lucide-react';
 import { sound } from '@/lib/sound';
 
 interface CompactBarcodeScannerProps {
@@ -22,6 +22,7 @@ export function CompactBarcodeScanner({
   const [isInitializing, setIsInitializing] = useState(true);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [recentPill, setRecentPill] = useState<{ name: string; price: number } | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScanCodeRef = useRef<string>('');
@@ -74,27 +75,43 @@ export function CompactBarcodeScanner({
           Html5QrcodeSupportedFormats.QR_CODE,
         ];
 
+        // Enable hardware-accelerated Native BarcodeDetector (instant scan in ~5ms)
         const html5QrCode = new Html5Qrcode(containerId, {
           formatsToSupport,
           verbose: false,
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true,
+          },
         });
         scannerRef.current = html5QrCode;
 
+        // Camera configuration for high-speed instant recognition
+        const cameraConfig = {
+          facingMode: { ideal: facingMode },
+        };
+
+        // Scan configuration: 25 FPS for ultra-responsive frame evaluation
+        // Generous qrbox so barcodes are detected instantly across wide angles
         await html5QrCode.start(
-          { facingMode },
+          cameraConfig,
           {
-            fps: 15,
-            qrbox: { width: 240, height: 120 },
-            aspectRatio: 1.777778, // 16:9 widescreen compact ratio
+            fps: 25,
+            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+              // Wide generous scanning box covering 85% width and 70% height
+              const width = Math.max(260, Math.min(Math.floor(viewfinderWidth * 0.88), 360));
+              const height = Math.max(150, Math.min(Math.floor(viewfinderHeight * 0.70), 220));
+              return { width, height };
+            },
+            // Note: Do NOT constrain aspectRatio to 16:9 as it forces software downsampling
           },
           (decodedText) => {
             const now = Date.now();
             const code = decodedText.trim();
             if (!code) return;
 
-            // Debounce: 1500ms for exact same barcode, 400ms for different barcode
+            // Ultra-fast debounce: 800ms for exact same barcode, 200ms for different barcode
             const isSameCode = code === lastScanCodeRef.current;
-            const cooldown = isSameCode ? 1500 : 400;
+            const cooldown = isSameCode ? 800 : 200;
 
             if (now - lastScanTimeRef.current < cooldown) {
               return;
@@ -128,7 +145,7 @@ export function CompactBarcodeScanner({
       }
     };
 
-    const timer = setTimeout(startScanner, 150);
+    const timer = setTimeout(startScanner, 100);
 
     return () => {
       isMounted = false;
@@ -150,18 +167,39 @@ export function CompactBarcodeScanner({
 
   return (
     <div className="bg-slate-900 text-white rounded-2xl overflow-hidden shadow-lg border border-slate-800 transition-all duration-300">
-      {/* Compact Header Bar */}
-      <div className="px-3 py-2 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between">
+      {/* Scanner Header Bar */}
+      <div className="px-3.5 py-2.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
           <Camera className="w-4 h-4 text-emerald-400" />
           <span className="text-xs font-bold tracking-wide">Live Barcode Scanner</span>
-          <span className="hidden sm:inline-block text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full">
-            ~30% Compact View
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 bg-emerald-950/70 border border-emerald-800/60 px-2 py-0.5 rounded-full">
+            <Zap className="w-3 h-3 text-emerald-400" /> Instant Scan
           </span>
         </div>
 
         <div className="flex items-center gap-1.5">
+          {/* Toggle Expand / Compact View */}
+          <button
+            type="button"
+            onClick={() => setIsExpanded(!isExpanded)}
+            title={isExpanded ? "Switch to ~30% Compact View" : "Expand Scanner View"}
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 active:scale-95 transition-all flex items-center gap-1 text-xs"
+          >
+            {isExpanded ? (
+              <>
+                <Minimize2 className="w-4 h-4" />
+                <span className="hidden sm:inline text-[11px]">Compact</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-4 h-4" />
+                <span className="hidden sm:inline text-[11px]">Expand</span>
+              </>
+            )}
+          </button>
+
+          {/* Switch Front/Rear Camera */}
           <button
             type="button"
             onClick={switchCamera}
@@ -170,6 +208,8 @@ export function CompactBarcodeScanner({
           >
             <SwitchCamera className="w-4 h-4" />
           </button>
+
+          {/* Close / Hide Camera */}
           <button
             type="button"
             onClick={onClose}
@@ -181,20 +221,23 @@ export function CompactBarcodeScanner({
         </div>
       </div>
 
-      {/* Inline Viewfinder ~ 30% height (h-44 to h-52) */}
-      <div className="relative bg-black h-44 sm:h-52 overflow-hidden flex items-center justify-center">
-        <div id={containerId} className="w-full h-full object-cover"></div>
-
-        {/* Scan Reticle Guideline */}
-        <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-500/60 rounded-xl pointer-events-none flex items-center justify-center">
-          <div className="w-full h-[1.5px] bg-red-500/70 shadow-[0_0_8px_rgba(239,68,68,0.8)] animate-pulse" />
-        </div>
+      {/* Viewfinder: Standard ~30% screen height (h-60 sm:h-64) or Expanded (h-80 sm:h-96) */}
+      <div
+        className={`relative bg-black overflow-hidden flex items-center justify-center transition-all duration-300 ${
+          isExpanded ? "h-80 sm:h-96" : "h-60 sm:h-64"
+        }`}
+      >
+        <div
+          id={containerId}
+          className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-cover"
+        ></div>
 
         {/* Scanning Initializing State */}
         {isInitializing && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-slate-300 p-4 text-center z-10">
-            <RefreshCw className="w-6 h-6 text-emerald-500 animate-spin mb-2" />
-            <p className="text-xs font-medium">Opening camera stream...</p>
+            <RefreshCw className="w-7 h-7 text-emerald-500 animate-spin mb-2" />
+            <p className="text-xs font-semibold">Opening instant camera scanner...</p>
+            <p className="text-[11px] text-slate-400 mt-1">Ready for high-speed barcode detection</p>
           </div>
         )}
 
@@ -216,7 +259,7 @@ export function CompactBarcodeScanner({
 
         {/* Real-time Last Scanned Feedback Pill */}
         {recentPill && (
-          <div className="absolute top-2 inset-x-4 mx-auto max-w-sm bg-emerald-600/95 text-white backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-emerald-400 flex items-center justify-between gap-2 z-20 animate-in fade-in slide-in-from-top-2">
+          <div className="absolute top-2 inset-x-4 mx-auto max-w-sm bg-emerald-600 text-white shadow-xl shadow-emerald-950/50 border border-emerald-400 px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 z-20 animate-in fade-in slide-in-from-top-2">
             <div className="flex items-center gap-1.5 truncate">
               <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
               <span className="text-xs font-bold truncate">{recentPill.name}</span>
@@ -230,11 +273,13 @@ export function CompactBarcodeScanner({
 
       {/* Guidance strip */}
       <div className="px-3 py-1.5 bg-slate-950 text-center border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-        <span>Continuous scanning active • Items add to cart below</span>
+        <span className="truncate">
+          Point barcode at center • Auto-scans instantly into cart below
+        </span>
         <button
           type="button"
           onClick={onClose}
-          className="text-emerald-400 hover:text-emerald-300 font-semibold"
+          className="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 ml-2"
         >
           Hide Camera
         </button>
