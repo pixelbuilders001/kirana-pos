@@ -31,7 +31,7 @@ import { CheckoutModal } from '@/components/billing/CheckoutModal';
 import { ReceiptModal } from '@/components/billing/ReceiptModal';
 import { LooseItemCalculatorModal } from '@/components/billing/LooseItemCalculatorModal';
 import { LooseItemsDrawer } from '@/components/billing/LooseItemsDrawer';
-import { syncSaleToSupabase } from '@/lib/supabase/syncService';
+import { syncSaleToSupabase, pullAllFromSupabase } from '@/lib/supabase/syncService';
 
 interface CartLine {
   product: Product;
@@ -71,16 +71,21 @@ export default function BillingPage() {
   const scannerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const cartEndRef = useRef<HTMLDivElement | null>(null);
 
-  const products = useLiveQuery(() => db.products.where('is_active').equals(1).toArray()) || [];
+  // Load all products, ensuring active ones are included regardless of boolean/number type
+  const products = useLiveQuery(async () => {
+    const all = await db.products.toArray();
+    return all.filter((p) => p.is_active !== false);
+  }) || [];
   const inventoryItems = useLiveQuery(() => db.inventory.toArray()) || [];
   const allBarcodes = useLiveQuery(() => db.product_barcodes.toArray()) || [];
   const settings = useLiveQuery(() => db.settings.toCollection().first());
 
-  // Stock lookup map
+  // Stock lookup map supporting both numeric and UUID string product IDs
   const stockMap = React.useMemo(() => {
     const map = new Map<number | string, number>();
     for (const inv of inventoryItems) {
       map.set(inv.product_id, inv.quantity);
+      map.set(String(inv.product_id), inv.quantity);
     }
     return map;
   }, [inventoryItems]);
@@ -89,13 +94,21 @@ export default function BillingPage() {
   const barcodeToProductIdMap = React.useMemo(() => {
     const map = new Map<string, number | string>();
     for (const b of allBarcodes) {
-      map.set(b.barcode.toLowerCase(), b.product_id);
+      if (b.barcode) {
+        map.set(b.barcode.toLowerCase().trim(), b.product_id);
+      }
     }
     return map;
   }, [allBarcodes]);
 
   useEffect(() => {
     setBillNumber(generateInvoiceNumber());
+    // Fallback sync if products are empty on mount
+    db.products.count().then((cnt) => {
+      if (cnt === 0) {
+        pullAllFromSupabase();
+      }
+    });
   }, []);
 
   // Auto-scroll cart to bottom when new items are added
@@ -285,26 +298,56 @@ export default function BillingPage() {
     const q = searchQuery.toLowerCase().trim();
     
     // Find product IDs matching barcode
-    const matchedBarcodeProductIds = new Set<number | string>();
+    const matchedBarcodeProductIds = new Set<string>();
     barcodeToProductIdMap.forEach((pid, code) => {
       if (code.includes(q)) {
-        matchedBarcodeProductIds.add(pid);
+        matchedBarcodeProductIds.add(String(pid));
       }
     });
 
     return products
       .filter((p) => {
-        if (!p.is_active) return false;
-        return (
-          p.name.toLowerCase().includes(q) ||
-          (p.sku && p.sku.toLowerCase().includes(q)) ||
-          (p.category && p.category.toLowerCase().includes(q)) ||
-          (p.brand && p.brand.toLowerCase().includes(q)) ||
-          (p.id && matchedBarcodeProductIds.has(p.id))
-        );
+        if (p.is_active === false) return false;
+        const pIdStr = p.id !== undefined ? String(p.id) : '';
+        const matchesName = p.name ? p.name.toLowerCase().includes(q) : false;
+        const matchesSku = p.sku ? p.sku.toLowerCase().includes(q) : false;
+        const matchesCat = p.category ? p.category.toLowerCase().includes(q) : false;
+        const matchesBrand = p.brand ? p.brand.toLowerCase().includes(q) : false;
+        const matchesBarcode = pIdStr ? matchedBarcodeProductIds.has(pIdStr) : false;
+        return matchesName || matchesSku || matchesCat || matchesBrand || matchesBarcode;
       })
-      .slice(0, 8);
+      .slice(0, 10);
   }, [products, searchQuery, barcodeToProductIdMap]);
+
+  // Handle keyboard events in search bar (Enter to select first result or lookup barcode, Escape to clear)
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (searchResults.length > 0) {
+        const p = searchResults[0];
+        const isLoose = ['kg', 'g', 'litre', 'ml'].includes(p.unit) || p.name.toLowerCase().includes('loose');
+        if (isLoose) {
+          openCalculatorForProduct(p);
+        } else {
+          addProductToCart(p);
+        }
+        setSearchQuery('');
+      } else if (searchQuery.trim()) {
+        const term = searchQuery.trim();
+        lookupProductByBarcode(term).then((res) => {
+          if (res) {
+            addProductToCart(res.product, res.barcode);
+            setSearchQuery('');
+          } else {
+            setUnknownBarcode(term);
+            setIsQuickAddOpen(true);
+          }
+        });
+      }
+    } else if (e.key === 'Escape') {
+      setSearchQuery('');
+    }
+  };
 
   // Complete checkout handler
   const handleFinalCheckout = async (checkoutData: {
@@ -454,7 +497,7 @@ export default function BillingPage() {
       )}
 
       {/* Product Search Bar */}
-      <div className="relative">
+      <div className="relative z-30">
         <div className="relative flex items-center">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
           <input
@@ -462,6 +505,7 @@ export default function BillingPage() {
             placeholder={t.searchProduct}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
             className="w-full pl-10 pr-10 py-2.5 bg-white border border-slate-200 rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
           />
           {searchQuery && (
@@ -476,7 +520,7 @@ export default function BillingPage() {
 
         {/* Search Results Dropdown */}
         {searchResults.length > 0 && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-xl border border-slate-200 z-30 max-h-64 overflow-y-auto divide-y divide-slate-100">
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-xl border border-slate-200 z-30 max-h-72 overflow-y-auto divide-y divide-slate-100">
             {searchResults.map((p) => {
               const stock = stockMap.get(p.id!) ?? 0;
               return (
@@ -508,6 +552,38 @@ export default function BillingPage() {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Empty Search Query Feedback */}
+        {searchQuery.trim().length > 0 && searchResults.length === 0 && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-xl border border-slate-200 z-30 p-4 text-center">
+            <p className="text-xs text-slate-600 font-medium">
+              No products found for &quot;<span className="font-semibold text-slate-800">{searchQuery}</span>&quot;
+            </p>
+            <div className="mt-2.5 flex items-center justify-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setUnknownBarcode(searchQuery.trim());
+                  setIsQuickAddOpen(true);
+                }}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold active:scale-95 transition-all flex items-center gap-1 shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add as New Product</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLooseDrawerOpen(true);
+                }}
+                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold active:scale-95 transition-all flex items-center gap-1 shadow-sm"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>Check Loose Items</span>
+              </button>
+            </div>
           </div>
         )}
       </div>

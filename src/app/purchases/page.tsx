@@ -46,7 +46,10 @@ export default function PurchasesPage() {
 
   const suppliers = useLiveQuery(() => db.suppliers.toArray()) || [];
   const purchases = useLiveQuery(() => db.purchases.reverse().toArray()) || [];
-  const products = useLiveQuery(() => db.products.where('is_active').equals(1).toArray()) || [];
+  const products = useLiveQuery(async () => {
+    const all = await db.products.toArray();
+    return all.filter((p) => p.is_active !== false);
+  }) || [];
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id!, p])), [products]);
 
