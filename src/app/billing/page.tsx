@@ -27,7 +27,6 @@ import { CompactBarcodeScanner } from '@/components/billing/CompactBarcodeScanne
 import { QuickProductModal } from '@/components/billing/QuickProductModal';
 import { CheckoutModal } from '@/components/billing/CheckoutModal';
 import { ReceiptModal } from '@/components/billing/ReceiptModal';
-import { TestBarcodesDrawer } from '@/components/billing/TestBarcodesDrawer';
 import { LooseItemCalculatorModal } from '@/components/billing/LooseItemCalculatorModal';
 import { LooseItemsDrawer } from '@/components/billing/LooseItemsDrawer';
 
@@ -71,6 +70,7 @@ export default function BillingPage() {
 
   const products = useLiveQuery(() => db.products.where('is_active').equals(1).toArray()) || [];
   const inventoryItems = useLiveQuery(() => db.inventory.toArray()) || [];
+  const allBarcodes = useLiveQuery(() => db.product_barcodes.toArray()) || [];
   const settings = useLiveQuery(() => db.settings.toCollection().first());
 
   // Stock lookup map
@@ -81,6 +81,15 @@ export default function BillingPage() {
     }
     return map;
   }, [inventoryItems]);
+
+  // Barcode to product ID map for barcode searching
+  const barcodeToProductIdMap = React.useMemo(() => {
+    const map = new Map<string, number>();
+    for (const b of allBarcodes) {
+      map.set(b.barcode.toLowerCase(), b.product_id);
+    }
+    return map;
+  }, [allBarcodes]);
 
   useEffect(() => {
     setBillNumber(generateInvoiceNumber());
@@ -267,14 +276,32 @@ export default function BillingPage() {
 
   const grandTotal = Math.max(0, subtotal - billDiscount);
 
-  // Filtered search results
+  // Filtered search results searching directly across IndexedDB products & barcodes
   const searchResults = React.useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toLowerCase().trim();
+    
+    // Find product IDs matching barcode
+    const matchedBarcodeProductIds = new Set<number>();
+    barcodeToProductIdMap.forEach((pid, code) => {
+      if (code.includes(q)) {
+        matchedBarcodeProductIds.add(pid);
+      }
+    });
+
     return products
-      .filter((p) => p.name.toLowerCase().includes(q) || (p.sku && p.sku.toLowerCase().includes(q)))
-      .slice(0, 6);
-  }, [products, searchQuery]);
+      .filter((p) => {
+        if (!p.is_active) return false;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          (p.sku && p.sku.toLowerCase().includes(q)) ||
+          (p.category && p.category.toLowerCase().includes(q)) ||
+          (p.brand && p.brand.toLowerCase().includes(q)) ||
+          (p.id && matchedBarcodeProductIds.has(p.id))
+        );
+      })
+      .slice(0, 8);
+  }, [products, searchQuery, barcodeToProductIdMap]);
 
   // Complete checkout handler
   const handleFinalCheckout = async (checkoutData: {
@@ -362,50 +389,40 @@ export default function BillingPage() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-3 pb-28 sm:pb-32">
-      {/* Top Bar with Bill # and Quick Stats */}
-      <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs">
-            POS
-          </div>
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Current Bill</span>
-            <span className="text-xs sm:text-sm font-mono font-bold text-slate-800">{billNumber}</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {cart.length > 0 && (
-            <button
-              onClick={clearCart}
-              className="text-xs text-red-600 hover:text-red-700 font-semibold px-2.5 py-1.5 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{t.clearCart}</span>
-            </button>
-          )}
+      {/* Compact Top Action Bar - Clean, uncluttered, no redundant invoice # */}
+      <div className="flex items-center justify-between gap-2 py-1">
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setIsScannerOpen(!isScannerOpen)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold active:scale-95 transition-all shadow-sm ${
+              isScannerOpen
+                ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
+            }`}
+          >
+            <ScanBarcode className="w-3.5 h-3.5" />
+            <span>{isScannerOpen ? 'Hide Camera' : t.scanBarcode}</span>
+          </button>
 
           <button
             type="button"
             onClick={() => setIsLooseDrawerOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-500/20 active:scale-95 transition-all"
+            className="flex items-center gap-1 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold shadow-sm shadow-amber-500/20 active:scale-95 transition-all"
           >
-            <Scale className="w-4 h-4" />
+            <Scale className="w-3.5 h-3.5" />
             <span>Loose Items (खुला सामान)</span>
           </button>
-
-          <button
-            onClick={() => setIsScannerOpen(!isScannerOpen)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold active:scale-95 transition-all shadow-md ${
-              isScannerOpen
-                ? 'bg-slate-800 text-slate-200 hover:bg-slate-700 shadow-slate-800/20'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
-            }`}
-          >
-            <ScanBarcode className="w-4 h-4" />
-            <span>{isScannerOpen ? 'Hide Camera' : t.scanBarcode}</span>
-          </button>
         </div>
+
+        {cart.length > 0 && (
+          <button
+            onClick={clearCart}
+            className="text-xs text-red-500 hover:text-red-700 font-medium px-2 py-1 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{t.clearCart}</span>
+          </button>
+        )}
       </div>
 
       {/* Inline Compact Camera Barcode Scanner (~30% screen height) */}
@@ -419,9 +436,6 @@ export default function BillingPage() {
           />
         </div>
       )}
-
-      {/* Quick Test Barcodes Drawer (Convenient instant testing) */}
-      <TestBarcodesDrawer onSelectBarcode={(code) => handleBarcodeScanned(code)} />
 
       {/* Product Search Bar */}
       <div className="relative">

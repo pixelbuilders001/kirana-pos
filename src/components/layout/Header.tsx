@@ -2,12 +2,14 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { Store, Languages, Wifi, WifiOff, ScanBarcode } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/context';
 import { db } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 
 export function Header() {
+  const pathname = usePathname();
   const { language, setLanguage, t } = useLanguage();
   const [isOnline, setIsOnline] = useState(true);
 
@@ -32,6 +34,11 @@ export function Header() {
   const toggleLanguage = () => {
     setLanguage(language === 'en' ? 'hi' : 'en');
   };
+
+  // On the POS billing screen, hide the general navigation header to maximize screen space for camera and cart
+  if (pathname === '/billing') {
+    return null;
+  }
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3">
