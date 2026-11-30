@@ -42,22 +42,51 @@ export function Header() {
     return null;
   }
 
+  const getPageTitle = () => {
+    switch (pathname) {
+      case '/':
+        return t.navDashboard;
+      case '/customers':
+        return t.navCustomers;
+      case '/products':
+        return t.navProducts;
+      case '/inventory':
+        return t.navStock;
+      case '/purchases':
+        return t.navPurchases;
+      case '/expenses':
+        return t.navExpenses;
+      case '/sales':
+        return t.navSalesHistory;
+      case '/settings':
+        return t.navSettings;
+      default:
+        return '';
+    }
+  };
+
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3">
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-4 py-2.5 sm:py-3">
       <div className="max-w-7xl mx-auto flex items-center justify-between">
         <div className="flex items-center gap-2">
           {/* Mobile Hamburger Drawer Trigger */}
           <button
             type="button"
             onClick={openMobileDrawer}
-            className="lg:hidden p-2 -ml-1 text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all active:scale-95 flex items-center justify-center border border-slate-200/80 bg-white shadow-2xs"
+            className="lg:hidden p-2 text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-all active:scale-95 flex items-center justify-center border border-slate-200/80 bg-white shadow-2xs"
             aria-label="Open mobile navigation menu"
             title="Open navigation menu (खोलें मेनू)"
           >
             <Menu className="w-5 h-5 text-slate-700" />
           </button>
 
-          <Link href="/" className="flex items-center gap-2.5">
+          {/* Mobile Current Screen Title (Compact, leaves plenty of space) */}
+          <span className="lg:hidden text-sm font-bold text-slate-800 truncate max-w-[130px] xs:max-w-[170px]">
+            {getPageTitle()}
+          </span>
+
+          {/* Desktop-only Store Logo & Name (Hidden on Mobile) */}
+          <Link href="/" className="hidden lg:flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20">
               <Store className="w-5 h-5" />
             </div>
@@ -65,7 +94,7 @@ export function Header() {
               <h1 className="text-base font-bold text-slate-900 leading-tight">
                 {settings?.store_name || t.appName}
               </h1>
-              <p className="text-xs text-slate-500 font-medium hidden sm:block">
+              <p className="text-xs text-slate-500 font-medium">
                 {settings?.city ? `${settings.city} • ` : ''}{t.appSubtitle}
               </p>
             </div>
