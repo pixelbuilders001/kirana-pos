@@ -57,6 +57,41 @@ export const db = new KiranaDatabase();
 export async function initializeDatabase(forceReset = false): Promise<void> {
   const productCount = await db.products.count();
   if (productCount > 0 && !forceReset) {
+    // Ensure newly added seed products (like loose items) are synced to existing IndexedDB
+    const now = new Date().toISOString();
+    for (const item of seedProducts) {
+      const existing = await db.products.where('name').equals(item.product.name).first();
+      if (!existing) {
+        const productId = await db.products.add({
+          ...item.product,
+          created_at: now,
+          updated_at: now,
+        });
+
+        await db.product_barcodes.add({
+          product_id: productId,
+          barcode: item.barcode,
+          is_primary: true,
+          created_at: now,
+        });
+
+        await db.inventory.add({
+          product_id: productId,
+          quantity: item.initialStock,
+          updated_at: now,
+        });
+
+        await db.stock_movements.add({
+          product_id: productId,
+          movement_type: 'adjustment',
+          quantity_change: item.initialStock,
+          balance_after: item.initialStock,
+          reference_type: 'adjustment',
+          reason: 'Loose items seed sync',
+          created_at: now,
+        });
+      }
+    }
     return;
   }
 

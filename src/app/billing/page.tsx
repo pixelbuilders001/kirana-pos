@@ -61,6 +61,7 @@ export default function BillingPage() {
   const [isLooseCalculatorOpen, setIsLooseCalculatorOpen] = useState(false);
   const [selectedLooseProduct, setSelectedLooseProduct] = useState<Product | null>(null);
   const [calculatorInitialQty, setCalculatorInitialQty] = useState<number>(1);
+  const [calculatorInitialRupees, setCalculatorInitialRupees] = useState<number | undefined>(undefined);
   const [editingCartIndex, setEditingCartIndex] = useState<number | null>(null);
 
   // Hardware Scanner buffer ref
@@ -116,10 +117,13 @@ export default function BillingPage() {
   }, [stockMap]);
 
   // Open Loose Item Calculator
-  const openCalculatorForProduct = useCallback((product: Product, cartIndex: number | null = null) => {
+  const openCalculatorForProduct = useCallback((product: Product, cartIndex: number | null = null, prefilledRupees?: number, prefilledQty?: number) => {
     setSelectedLooseProduct(product);
     setEditingCartIndex(cartIndex);
-    if (cartIndex !== null && cart[cartIndex]) {
+    setCalculatorInitialRupees(prefilledRupees);
+    if (prefilledQty !== undefined) {
+      setCalculatorInitialQty(prefilledQty);
+    } else if (cartIndex !== null && cart[cartIndex]) {
       setCalculatorInitialQty(cart[cartIndex].quantity);
     } else {
       setCalculatorInitialQty(1);
@@ -689,7 +693,9 @@ export default function BillingPage() {
         onClose={() => setIsLooseDrawerOpen(false)}
         products={products}
         stockMap={stockMap}
-        onSelectProduct={(product) => openCalculatorForProduct(product)}
+        onSelectProduct={(product, prefilledRupees, prefilledQty) =>
+          openCalculatorForProduct(product, null, prefilledRupees, prefilledQty)
+        }
       />
 
       {/* Loose Item Bidirectional Weight <-> Rupees Amount Calculator Modal */}
@@ -697,11 +703,13 @@ export default function BillingPage() {
         isOpen={isLooseCalculatorOpen}
         product={selectedLooseProduct}
         initialQuantity={calculatorInitialQty}
+        initialRupees={calculatorInitialRupees}
         availableStock={selectedLooseProduct?.id ? stockMap.get(selectedLooseProduct.id) ?? 0 : 0}
         onClose={() => {
           setIsLooseCalculatorOpen(false);
           setSelectedLooseProduct(null);
           setEditingCartIndex(null);
+          setCalculatorInitialRupees(undefined);
         }}
         onConfirm={handleCalculatorConfirm}
       />

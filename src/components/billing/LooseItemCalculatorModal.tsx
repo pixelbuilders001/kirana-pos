@@ -9,6 +9,7 @@ interface LooseItemCalculatorModalProps {
   isOpen: boolean;
   product: Product | null;
   initialQuantity?: number;
+  initialRupees?: number;
   availableStock?: number;
   onClose: () => void;
   onConfirm: (product: Product, quantity: number, calculatedLinePrice: number) => void;
@@ -18,6 +19,7 @@ export function LooseItemCalculatorModal({
   isOpen,
   product,
   initialQuantity = 1,
+  initialRupees,
   availableStock = 0,
   onClose,
   onConfirm,
@@ -43,7 +45,14 @@ export function LooseItemCalculatorModal({
       setSubUnit('pcs');
     }
 
-    if (initialQuantity && initialQuantity > 0) {
+    if (initialRupees && initialRupees > 0) {
+      setAmountStr(String(initialRupees));
+      if (unitRate > 0) {
+        const calculatedQty = Number((initialRupees / unitRate).toFixed(3));
+        setWeightStr(String(calculatedQty));
+      }
+      setActiveInput('amount');
+    } else if (initialQuantity && initialQuantity > 0 && initialQuantity !== 1) {
       const initialPrice = Number((initialQuantity * unitRate).toFixed(2));
       setAmountStr(String(initialPrice));
       setWeightStr(String(initialQuantity));
@@ -57,7 +66,7 @@ export function LooseItemCalculatorModal({
       }
       setActiveInput('amount');
     }
-  }, [product, isOpen, initialQuantity, unitRate, baseUnit]);
+  }, [product, isOpen, initialQuantity, initialRupees, unitRate, baseUnit]);
 
   // Handle Amount Input Change -> Calculates Weight
   const handleAmountChange = (val: string) => {
