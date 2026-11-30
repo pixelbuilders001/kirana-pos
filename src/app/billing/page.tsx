@@ -18,8 +18,10 @@ import {
   AlertTriangle,
   Scale,
   ArrowLeft,
+  Menu,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/context';
+import { useMobileNav } from '@/components/layout/NavContext';
 import { formatCurrency, formatQuantity, generateInvoiceNumber } from '@/lib/formatters';
 import { db, lookupProductByBarcode, processAtomicCheckout } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -43,6 +45,7 @@ interface CartLine {
 
 export default function BillingPage() {
   const { t } = useLanguage();
+  const { openMobileDrawer } = useMobileNav();
   const [billNumber, setBillNumber] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -446,13 +449,23 @@ export default function BillingPage() {
       {/* Compact Top Action Bar - Clean, uncluttered, no redundant invoice # */}
       <div className="flex items-center justify-between gap-2 py-1">
         <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={openMobileDrawer}
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold active:scale-95 transition-all border border-slate-200/80 shadow-xs"
+            title="Menu / अन्य मेनू (खाता, स्टॉक)"
+          >
+            <Menu className="w-3.5 h-3.5 text-slate-600" />
+            <span>Menu</span>
+          </button>
+
           <Link
             href="/"
             className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold active:scale-95 transition-all border border-slate-200/80 shadow-xs"
             title={t.navDashboard}
           >
             <ArrowLeft className="w-3.5 h-3.5 text-slate-600" />
-            <span>{t.navDashboard}</span>
+            <span className="hidden sm:inline">{t.navDashboard}</span>
           </Link>
 
           <button
