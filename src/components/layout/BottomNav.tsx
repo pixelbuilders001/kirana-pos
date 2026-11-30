@@ -18,6 +18,11 @@ export function BottomNav() {
     { href: '/settings', label: t.navMore, icon: Menu },
   ];
 
+  // On the POS billing screen, hide the generic bottom nav so the POS checkout bar is docked and always visible
+  if (pathname === '/billing') {
+    return null;
+  }
+
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 lg:hidden shadow-lg">
       <div className="grid grid-cols-5 h-16 max-w-md mx-auto items-center px-1">
