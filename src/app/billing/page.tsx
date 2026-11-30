@@ -22,7 +22,7 @@ import { db, lookupProductByBarcode, processAtomicCheckout } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Product, SaleItem, Sale, PaymentMethod } from '@/types';
 import { sound } from '@/lib/sound';
-import { BarcodeScannerModal } from '@/components/billing/BarcodeScannerModal';
+import { CompactBarcodeScanner } from '@/components/billing/CompactBarcodeScanner';
 import { QuickProductModal } from '@/components/billing/QuickProductModal';
 import { CheckoutModal } from '@/components/billing/CheckoutModal';
 import { ReceiptModal } from '@/components/billing/ReceiptModal';
@@ -46,6 +46,7 @@ export default function BillingPage() {
 
   // Modals state
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [lastScannedProduct, setLastScannedProduct] = useState<{ name: string; price: number; barcode: string } | null>(null);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [unknownBarcode, setUnknownBarcode] = useState('');
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -110,6 +111,11 @@ export default function BillingPage() {
     try {
       const match = await lookupProductByBarcode(code);
       if (match) {
+        setLastScannedProduct({
+          name: match.product.name,
+          price: match.product.selling_price,
+          barcode: match.barcode || match.product.sku || code,
+        });
         addProductToCart(match.product, match.barcode);
       } else {
         // Unknown barcode scanned
@@ -322,14 +328,30 @@ export default function BillingPage() {
           )}
 
           <button
-            onClick={() => setIsScannerOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 active:scale-95 transition-all"
+            onClick={() => setIsScannerOpen(!isScannerOpen)}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold active:scale-95 transition-all shadow-md ${
+              isScannerOpen
+                ? 'bg-slate-800 text-slate-200 hover:bg-slate-700 shadow-slate-800/20'
+                : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
+            }`}
           >
             <ScanBarcode className="w-4 h-4" />
-            <span>{t.scanBarcode}</span>
+            <span>{isScannerOpen ? 'Hide Camera' : t.scanBarcode}</span>
           </button>
         </div>
       </div>
+
+      {/* Inline Compact Camera Barcode Scanner (~30% screen height) */}
+      {isScannerOpen && (
+        <div className="animate-in fade-in slide-in-from-top-2 duration-200">
+          <CompactBarcodeScanner
+            isOpen={isScannerOpen}
+            onClose={() => setIsScannerOpen(false)}
+            onScanSuccess={(code) => handleBarcodeScanned(code)}
+            lastScanned={lastScannedProduct}
+          />
+        </div>
+      )}
 
       {/* Quick Test Barcodes Drawer (Convenient instant testing) */}
       <TestBarcodesDrawer onSelectBarcode={(code) => handleBarcodeScanned(code)} />
@@ -545,15 +567,6 @@ export default function BillingPage() {
         )}
       </div>
 
-      {/* Camera Barcode Scanner Modal */}
-      <BarcodeScannerModal
-        isOpen={isScannerOpen}
-        onClose={() => setIsScannerOpen(false)}
-        onScanSuccess={(code) => {
-          setIsScannerOpen(false);
-          handleBarcodeScanned(code);
-        }}
-      />
 
       {/* Unknown Barcode Quick Add Modal */}
       <QuickProductModal

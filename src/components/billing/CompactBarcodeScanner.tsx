@@ -1,0 +1,244 @@
+"use client";
+
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { Camera, RefreshCw, AlertCircle, X, SwitchCamera, CheckCircle2 } from 'lucide-react';
+import { sound } from '@/lib/sound';
+
+interface CompactBarcodeScannerProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onScanSuccess: (barcode: string) => void;
+  lastScanned?: { name: string; price: number; barcode: string } | null;
+}
+
+export function CompactBarcodeScanner({
+  isOpen,
+  onClose,
+  onScanSuccess,
+  lastScanned,
+}: CompactBarcodeScannerProps) {
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [recentPill, setRecentPill] = useState<{ name: string; price: number } | null>(null);
+
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const lastScanCodeRef = useRef<string>('');
+  const lastScanTimeRef = useRef<number>(0);
+  const containerId = "compact-barcode-viewfinder";
+
+  // Display feedback pill whenever lastScanned changes
+  useEffect(() => {
+    if (lastScanned) {
+      setRecentPill({ name: lastScanned.name, price: lastScanned.price });
+      const timer = setTimeout(() => {
+        setRecentPill(null);
+      }, 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [lastScanned]);
+
+  const switchCamera = useCallback(() => {
+    setFacingMode((prev) => (prev === "environment" ? "user" : "environment"));
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let isMounted = true;
+    setErrorMessage(null);
+    setIsInitializing(true);
+
+    const startScanner = async () => {
+      try {
+        // Stop any running scanner instance
+        if (scannerRef.current) {
+          try {
+            if (scannerRef.current.isScanning) {
+              await scannerRef.current.stop();
+            }
+          } catch {
+            // ignore cleanup error
+          }
+          scannerRef.current = null;
+        }
+
+        const formatsToSupport = [
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.UPC_E,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.QR_CODE,
+        ];
+
+        const html5QrCode = new Html5Qrcode(containerId, {
+          formatsToSupport,
+          verbose: false,
+        });
+        scannerRef.current = html5QrCode;
+
+        await html5QrCode.start(
+          { facingMode },
+          {
+            fps: 15,
+            qrbox: { width: 240, height: 120 },
+            aspectRatio: 1.777778, // 16:9 widescreen compact ratio
+          },
+          (decodedText) => {
+            const now = Date.now();
+            const code = decodedText.trim();
+            if (!code) return;
+
+            // Debounce: 1500ms for exact same barcode, 400ms for different barcode
+            const isSameCode = code === lastScanCodeRef.current;
+            const cooldown = isSameCode ? 1500 : 400;
+
+            if (now - lastScanTimeRef.current < cooldown) {
+              return;
+            }
+
+            lastScanCodeRef.current = code;
+            lastScanTimeRef.current = now;
+
+            sound.playSuccessBeep();
+            onScanSuccess(code);
+          },
+          () => {
+            // Frame scanned without barcode match - keep continuous scan live
+          }
+        );
+
+        if (isMounted) {
+          setIsInitializing(false);
+        }
+      } catch (err: unknown) {
+        if (!isMounted) return;
+        setIsInitializing(false);
+        const errStr = err instanceof Error ? err.message : String(err);
+        if (errStr.includes("NotAllowedError") || errStr.includes("Permission denied")) {
+          setErrorMessage("Camera permission denied. Allow camera in browser settings or use manual search.");
+        } else if (errStr.includes("NotFoundError") || errStr.includes("No camera found")) {
+          setErrorMessage("No camera detected on this hardware. Use manual search or quick test barcodes.");
+        } else {
+          setErrorMessage(`Camera error: ${errStr}`);
+        }
+      }
+    };
+
+    const timer = setTimeout(startScanner, 150);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+      if (scannerRef.current) {
+        try {
+          if (scannerRef.current.isScanning) {
+            scannerRef.current.stop().catch(() => {});
+          }
+        } catch {
+          // ignore cleanup error
+        }
+        scannerRef.current = null;
+      }
+    };
+  }, [isOpen, facingMode, onScanSuccess]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="bg-slate-900 text-white rounded-2xl overflow-hidden shadow-lg border border-slate-800 transition-all duration-300">
+      {/* Compact Header Bar */}
+      <div className="px-3 py-2 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+          <Camera className="w-4 h-4 text-emerald-400" />
+          <span className="text-xs font-bold tracking-wide">Live Barcode Scanner</span>
+          <span className="hidden sm:inline-block text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full">
+            ~30% Compact View
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={switchCamera}
+            title="Switch Front/Rear Camera"
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 active:scale-95 transition-all"
+          >
+            <SwitchCamera className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Hide Camera"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 active:scale-95 transition-all"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Viewfinder ~ 30% height (h-44 to h-52) */}
+      <div className="relative bg-black h-44 sm:h-52 overflow-hidden flex items-center justify-center">
+        <div id={containerId} className="w-full h-full object-cover"></div>
+
+        {/* Scan Reticle Guideline */}
+        <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 h-20 border-2 border-emerald-500/60 rounded-xl pointer-events-none flex items-center justify-center">
+          <div className="w-full h-[1.5px] bg-red-500/70 shadow-[0_0_8px_rgba(239,68,68,0.8)] animate-pulse" />
+        </div>
+
+        {/* Scanning Initializing State */}
+        {isInitializing && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 text-slate-300 p-4 text-center z-10">
+            <RefreshCw className="w-6 h-6 text-emerald-500 animate-spin mb-2" />
+            <p className="text-xs font-medium">Opening camera stream...</p>
+          </div>
+        )}
+
+        {/* Error State */}
+        {errorMessage && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/95 text-slate-200 p-4 text-center z-10">
+            <AlertCircle className="w-7 h-7 text-amber-500 mb-1.5" />
+            <p className="text-xs font-bold text-amber-400 mb-1">Camera Stream Unavailable</p>
+            <p className="text-[11px] text-slate-300 max-w-sm mb-2">{errorMessage}</p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold rounded-lg"
+            >
+              Close & Use Search
+            </button>
+          </div>
+        )}
+
+        {/* Real-time Last Scanned Feedback Pill */}
+        {recentPill && (
+          <div className="absolute top-2 inset-x-4 mx-auto max-w-sm bg-emerald-600/95 text-white backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-emerald-400 flex items-center justify-between gap-2 z-20 animate-in fade-in slide-in-from-top-2">
+            <div className="flex items-center gap-1.5 truncate">
+              <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+              <span className="text-xs font-bold truncate">{recentPill.name}</span>
+            </div>
+            <span className="text-xs font-black text-emerald-100 shrink-0">
+              ₹{recentPill.price.toFixed(2)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Guidance strip */}
+      <div className="px-3 py-1.5 bg-slate-950 text-center border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+        <span>Continuous scanning active • Items add to cart below</span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-emerald-400 hover:text-emerald-300 font-semibold"
+        >
+          Hide Camera
+        </button>
+      </div>
+    </div>
+  );
+}
