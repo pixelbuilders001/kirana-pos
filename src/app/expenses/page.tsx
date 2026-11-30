@@ -17,6 +17,7 @@ import { formatCurrency, formatDate } from '@/lib/formatters';
 import { db } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Expense, ExpenseCategory } from '@/types';
+import { createExpenseInDb, deleteExpenseFromDb } from '@/lib/supabase/syncService';
 
 export default function ExpensesPage() {
   const { t } = useLanguage();
@@ -64,14 +65,13 @@ export default function ExpensesPage() {
       return;
     }
 
-    await db.expenses.add({
+    await createExpenseInDb({
       title: title.trim(),
       amount: numAmt,
       category,
       date,
       payment_method: paymentMethod,
       notes: notes.trim(),
-      created_at: new Date().toISOString(),
     });
 
     setIsModalOpen(false);
@@ -80,9 +80,9 @@ export default function ExpensesPage() {
     setNotes('');
   };
 
-  const handleDelete = async (id: number) => {
-    if (confirm("Delete this expense record?")) {
-      await db.expenses.delete(id);
+  const handleDelete = async (id: number | string) => {
+    if (confirm("Delete this expense record? This will delete it from the Supabase database.")) {
+      await deleteExpenseFromDb(id);
     }
   };
 

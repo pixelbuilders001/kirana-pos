@@ -20,11 +20,12 @@ import { formatCurrency, formatDateTime } from '@/lib/formatters';
 import { db, recordCustomerPayment } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Customer, CustomerLedgerEntry } from '@/types';
+import { createCustomerInDb } from '@/lib/supabase/syncService';
 
 export default function CustomersPage() {
   const { t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | string | null>(null);
   const [isCollectModalOpen, setIsCollectModalOpen] = useState(false);
   const [isNewCustModalOpen, setIsNewCustModalOpen] = useState(false);
 
@@ -102,29 +103,15 @@ export default function CustomersPage() {
     e.preventDefault();
     if (!name.trim()) return;
     const openBal = parseFloat(openingBalance) || 0;
-    const now = new Date().toISOString();
 
-    const id = await db.customers.add({
+    await createCustomerInDb({
       name: name.trim(),
       phone: phone.trim() || 'N/A',
       address: address.trim(),
       opening_balance: openBal,
       current_balance: openBal,
       notes: notes.trim(),
-      created_at: now,
     });
-
-    if (openBal > 0) {
-      await db.customer_ledger.add({
-        customer_id: id,
-        type: 'adjustment',
-        amount: openBal,
-        balance_after: openBal,
-        reference_type: 'adjustment',
-        notes: 'Initial opening balance',
-        created_at: now,
-      });
-    }
 
     setIsNewCustModalOpen(false);
     setName('');

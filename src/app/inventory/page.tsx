@@ -18,6 +18,7 @@ import { formatCurrency, formatDateTime } from '@/lib/formatters';
 import { db } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Product, AdjustmentReason } from '@/types';
+import { supabase } from '@/lib/supabase/client';
 
 export default function InventoryPage() {
   const { t } = useLanguage();
@@ -117,6 +118,26 @@ export default function InventoryPage() {
       reason: `${reason.replace(/_/g, ' ')}${notes ? `: ${notes}` : ''}`,
       created_at: now,
     });
+
+    // Sync inventory change and movement to Supabase
+    Promise.resolve(
+      supabase
+        .from('inventory')
+        .update({ quantity: parsedNew, updated_at: now })
+        .eq('product_id', adjustProduct.id!)
+    ).catch((e) => console.warn('Supabase inventory sync warning:', e));
+
+    Promise.resolve(
+      supabase.from('stock_movements').insert({
+        product_id: adjustProduct.id!,
+        movement_type: 'adjustment',
+        quantity_change: delta,
+        balance_after: parsedNew,
+        reference_type: 'adjustment',
+        reason: `${reason.replace(/_/g, ' ')}${notes ? `: ${notes}` : ''}`,
+        created_at: now,
+      })
+    ).catch((e) => console.warn('Supabase stock movement sync warning:', e));
 
     setIsAdjustModalOpen(false);
   };

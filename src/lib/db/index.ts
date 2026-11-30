@@ -13,22 +13,23 @@ import {
   ReturnRecord,
   StoreSettings,
 } from '@/types';
-import { defaultSettings, seedProducts, seedSuppliers, seedCustomers, seedExpenses } from './seedData';
 import { calculateWeightedAverageCost } from '@/lib/costing';
+import { supabase } from '@/lib/supabase/client';
+import { pullAllFromSupabase } from '@/lib/supabase/syncService';
 
 export class KiranaDatabase extends Dexie {
-  products!: Table<Product, number>;
-  product_barcodes!: Table<ProductBarcode, number>;
-  inventory!: Table<InventoryItem, number>;
-  stock_movements!: Table<StockMovement, number>;
-  suppliers!: Table<Supplier, number>;
-  purchases!: Table<Purchase, number>;
-  customers!: Table<Customer, number>;
-  customer_ledger!: Table<CustomerLedgerEntry, number>;
-  sales!: Table<Sale, number>;
-  expenses!: Table<Expense, number>;
-  returns!: Table<ReturnRecord, number>;
-  settings!: Table<StoreSettings, number>;
+  products!: Table<Product, number | string>;
+  product_barcodes!: Table<ProductBarcode, number | string>;
+  inventory!: Table<InventoryItem, number | string>;
+  stock_movements!: Table<StockMovement, number | string>;
+  suppliers!: Table<Supplier, number | string>;
+  purchases!: Table<Purchase, number | string>;
+  customers!: Table<Customer, number | string>;
+  customer_ledger!: Table<CustomerLedgerEntry, number | string>;
+  sales!: Table<Sale, number | string>;
+  expenses!: Table<Expense, number | string>;
+  returns!: Table<ReturnRecord, number | string>;
+  settings!: Table<StoreSettings, number | string>;
 
   constructor() {
     super('KiranaPOS_DB');
@@ -46,55 +47,30 @@ export class KiranaDatabase extends Dexie {
       returns: '++id, sale_id, invoice_number, created_at',
       settings: '++id',
     });
+    this.version(2).stores({
+      products: 'id, name, category, sku, is_active',
+      product_barcodes: 'id, product_id, barcode, is_primary',
+      inventory: 'id, product_id, quantity',
+      stock_movements: 'id, product_id, movement_type, reference_type, created_at',
+      suppliers: 'id, name, phone',
+      purchases: 'id, supplier_id, invoice_number, created_at',
+      customers: 'id, name, phone',
+      customer_ledger: 'id, customer_id, type, created_at',
+      sales: 'id, invoice_number, customer_id, payment_method, payment_status, created_at, idempotency_key',
+      expenses: 'id, category, date, created_at',
+      returns: 'id, sale_id, invoice_number, created_at',
+      settings: 'id',
+    });
   }
 }
 
 export const db = new KiranaDatabase();
 
 /**
- * Initializes and seeds the database if empty
+ * Initializes and synchronizes database directly from Supabase PostgreSQL tables.
+ * Eliminates all hardcoded local mock data.
  */
 export async function initializeDatabase(forceReset = false): Promise<void> {
-  const productCount = await db.products.count();
-  if (productCount > 0 && !forceReset) {
-    // Ensure newly added seed products (like loose items) are synced to existing IndexedDB
-    const now = new Date().toISOString();
-    for (const item of seedProducts) {
-      const existing = await db.products.where('name').equals(item.product.name).first();
-      if (!existing) {
-        const productId = await db.products.add({
-          ...item.product,
-          created_at: now,
-          updated_at: now,
-        });
-
-        await db.product_barcodes.add({
-          product_id: productId,
-          barcode: item.barcode,
-          is_primary: true,
-          created_at: now,
-        });
-
-        await db.inventory.add({
-          product_id: productId,
-          quantity: item.initialStock,
-          updated_at: now,
-        });
-
-        await db.stock_movements.add({
-          product_id: productId,
-          movement_type: 'adjustment',
-          quantity_change: item.initialStock,
-          balance_after: item.initialStock,
-          reference_type: 'adjustment',
-          reason: 'Loose items seed sync',
-          created_at: now,
-        });
-      }
-    }
-    return;
-  }
-
   if (forceReset) {
     await db.transaction('rw', [
       db.products,
@@ -125,77 +101,10 @@ export async function initializeDatabase(forceReset = false): Promise<void> {
     });
   }
 
-  // Seed default settings
-  const settingsCount = await db.settings.count();
-  if (settingsCount === 0) {
-    await db.settings.add({ ...defaultSettings });
-  }
-
-  // Seed products, barcodes, and initial stock
-  const now = new Date().toISOString();
-  for (const item of seedProducts) {
-    const productId = await db.products.add({
-      ...item.product,
-      created_at: now,
-      updated_at: now,
-    });
-
-    await db.product_barcodes.add({
-      product_id: productId,
-      barcode: item.barcode,
-      is_primary: true,
-      created_at: now,
-    });
-
-    await db.inventory.add({
-      product_id: productId,
-      quantity: item.initialStock,
-      updated_at: now,
-    });
-
-    await db.stock_movements.add({
-      product_id: productId,
-      movement_type: 'adjustment',
-      quantity_change: item.initialStock,
-      balance_after: item.initialStock,
-      reference_type: 'adjustment',
-      reason: 'Opening balance setup',
-      created_at: now,
-    });
-  }
-
-  // Seed suppliers
-  for (const sup of seedSuppliers) {
-    await db.suppliers.add({
-      ...sup,
-      created_at: now,
-    });
-  }
-
-  // Seed customers and initial ledger
-  for (const c of seedCustomers) {
-    const customerId = await db.customers.add({
-      ...c.customer,
-      created_at: now,
-    });
-
-    if (c.ledger && c.ledger.length > 0) {
-      for (const entry of c.ledger) {
-        await db.customer_ledger.add({
-          ...entry,
-          customer_id: customerId,
-          created_at: now,
-        });
-      }
-    }
-  }
-
-  // Seed expenses
-  for (const exp of seedExpenses) {
-    await db.expenses.add({
-      ...exp,
-      created_at: now,
-    });
+  // Pull all live data from Supabase cloud PostgreSQL tables into local cache
+  const res = await pullAllFromSupabase();
+  if (!res.success) {
+    console.warn("Supabase pull notice:", res.message);
   }
 }
 
@@ -378,6 +287,47 @@ export async function processPurchaseInward(purchaseData: Omit<Purchase, 'id'>):
       }
     }
 
+    // Sync purchase bill to Supabase in background
+    Promise.resolve(
+      supabase
+        .from('purchases')
+        .insert({
+          supplier_id: purchaseData.supplier_id,
+          supplier_name: purchaseData.supplier_name,
+          invoice_number: purchaseData.invoice_number,
+          invoice_date: purchaseData.invoice_date,
+          subtotal: purchaseData.subtotal,
+          tax_amount: purchaseData.tax_amount,
+          total_amount: purchaseData.total_amount,
+          amount_paid: purchaseData.amount_paid,
+          balance_due: purchaseData.balance_due,
+          payment_status: purchaseData.payment_status,
+          notes: purchaseData.notes,
+          created_at: purchaseData.created_at,
+        })
+        .select()
+        .single()
+    )
+      .then(({ data: supPurchase }) => {
+        if (supPurchase && purchaseData.items?.length > 0) {
+          Promise.resolve(
+            supabase.from('purchase_items').insert(
+              purchaseData.items.map((it) => ({
+                purchase_id: supPurchase.id,
+                product_id: it.product_id,
+                quantity: it.quantity,
+                unit: it.unit,
+                purchase_cost: it.purchase_cost,
+                gst_rate: it.gst_rate,
+                tax_amount: it.tax_amount,
+                line_total: it.line_total,
+              }))
+            )
+          ).catch((e) => console.warn('Purchase items sync warning:', e));
+        }
+      })
+      .catch((e) => console.warn('Purchase sync warning:', e));
+
     return createdPurchase;
   });
 }
@@ -386,7 +336,7 @@ export async function processPurchaseInward(purchaseData: Omit<Purchase, 'id'>):
  * Record Udhaar / Customer Payment Received
  */
 export async function recordCustomerPayment(
-  customerId: number,
+  customerId: number | string,
   amount: number,
   paymentMethod: 'cash' | 'upi' | 'bank_transfer',
   notes?: string
@@ -400,6 +350,7 @@ export async function recordCustomerPayment(
       current_balance: newBalance,
     });
 
+    const now = new Date().toISOString();
     await db.customer_ledger.add({
       customer_id: customerId,
       type: 'payment_received',
@@ -408,8 +359,31 @@ export async function recordCustomerPayment(
       reference_type: 'payment',
       payment_method: paymentMethod,
       notes: notes || `Payment received via ${paymentMethod.toUpperCase()}`,
-      created_at: new Date().toISOString(),
+      created_at: now,
     });
+
+    // Sync customer payment to Supabase
+    Promise.resolve(
+      supabase
+        .from('customers')
+        .update({ current_balance: newBalance, updated_at: now })
+        .eq('id', customerId)
+    )
+      .then(() => {
+        Promise.resolve(
+          supabase.from('customer_ledger').insert({
+            customer_id: customerId,
+            type: 'payment_received',
+            amount,
+            balance_after: newBalance,
+            reference_type: 'payment',
+            payment_method: paymentMethod,
+            notes: notes || `Payment received via ${paymentMethod.toUpperCase()}`,
+            created_at: now,
+          })
+        ).catch((e) => console.warn('Customer ledger sync warning:', e));
+      })
+      .catch((e) => console.warn('Customer payment sync warning:', e));
 
     return newBalance;
   });

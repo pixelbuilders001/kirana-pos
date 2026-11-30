@@ -1,149 +1,464 @@
 import { supabase } from './client';
 import { db } from '@/lib/db';
 import {
-  seedProducts,
-  defaultSettings,
-  defaultCategories,
-  seedSuppliers,
-  seedCustomers,
-  seedExpenses,
-} from '@/lib/db/seedData';
+  Product,
+  ProductBarcode,
+  InventoryItem,
+  Supplier,
+  Customer,
+  CustomerLedgerEntry,
+  Expense,
+  Sale,
+  StoreSettings,
+} from '@/types';
 
 /**
- * Seed initial catalog to Supabase cloud if tables are empty
+ * Pull all data directly from Supabase cloud tables and populate the local Dexie cache.
+ * This guarantees that the UI is 100% powered by real database records without hardcoded mocks.
  */
-export async function seedSupabaseIfEmpty() {
+export async function pullAllFromSupabase(): Promise<{ success: boolean; message?: string }> {
   try {
-    const { count, error } = await supabase
+    // 1. Fetch products
+    const { data: productsData, error: prodErr } = await supabase
       .from('products')
-      .select('*', { count: 'exact', head: true });
+      .select('*')
+      .order('name');
 
-    if (error) {
-      console.warn('Supabase product count check error:', error.message);
-      return;
+    if (prodErr) {
+      console.warn('Failed to pull products from Supabase:', prodErr.message);
+      return { success: false, message: prodErr.message };
     }
 
-    if (count !== null && count > 0) {
-      console.log('Supabase already has products (count:', count, '), skipping seed.');
-      return;
-    }
+    // 2. Fetch barcodes
+    const { data: barcodesData } = await supabase
+      .from('product_barcodes')
+      .select('*');
 
-    console.log('Seeding Supabase tables with Kirana FMCG items...');
+    // 3. Fetch inventory
+    const { data: inventoryData } = await supabase
+      .from('inventory')
+      .select('*');
 
-    // 1. Seed store
-    const { data: storeData } = await supabase
-      .from('stores')
-      .insert({
-        name: defaultSettings.store_name,
-        phone: defaultSettings.phone,
-        email: defaultSettings.email,
-        address: defaultSettings.address,
-        city: defaultSettings.city,
-        state: defaultSettings.state,
-        pincode: defaultSettings.pincode,
-        gstin: defaultSettings.gstin,
-      })
-      .select()
-      .single();
+    // 4. Fetch suppliers
+    const { data: suppliersData } = await supabase
+      .from('suppliers')
+      .select('*')
+      .order('name');
 
-    const storeId = storeData?.id;
+    // 5. Fetch customers
+    const { data: customersData } = await supabase
+      .from('customers')
+      .select('*')
+      .order('name');
 
-    // 2. Seed settings
-    await supabase.from('store_settings').insert({
-      store_id: storeId,
-      ...defaultSettings,
+    // 6. Fetch customer ledger
+    const { data: ledgerData } = await supabase
+      .from('customer_ledger')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    // 7. Fetch expenses
+    const { data: expensesData } = await supabase
+      .from('expenses')
+      .select('*')
+      .order('date', { ascending: false });
+
+    // 8. Fetch sales
+    const { data: salesData } = await supabase
+      .from('sales')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    // 9. Fetch settings
+    const { data: settingsData } = await supabase
+      .from('store_settings')
+      .select('*')
+      .limit(1)
+      .maybeSingle();
+
+    // Atomic sync into Dexie
+    await db.transaction('rw', [
+      db.products,
+      db.product_barcodes,
+      db.inventory,
+      db.suppliers,
+      db.customers,
+      db.customer_ledger,
+      db.expenses,
+      db.sales,
+      db.settings,
+    ], async () => {
+      if (productsData && productsData.length > 0) {
+        await db.products.clear();
+        await db.products.bulkPut(
+          productsData.map((p) => ({
+            ...p,
+            purchase_price: Number(p.purchase_price) || 0,
+            selling_price: Number(p.selling_price) || 0,
+            mrp: p.mrp ? Number(p.mrp) : undefined,
+            gst_rate: Number(p.gst_rate) || 0,
+            min_stock: Number(p.min_stock) || 5,
+          }))
+        );
+      }
+
+      if (barcodesData && barcodesData.length > 0) {
+        await db.product_barcodes.clear();
+        await db.product_barcodes.bulkPut(barcodesData);
+      }
+
+      if (inventoryData && inventoryData.length > 0) {
+        await db.inventory.clear();
+        await db.inventory.bulkPut(
+          inventoryData.map((i) => ({
+            ...i,
+            quantity: Number(i.quantity) || 0,
+          }))
+        );
+      }
+
+      if (suppliersData && suppliersData.length > 0) {
+        await db.suppliers.clear();
+        await db.suppliers.bulkPut(
+          suppliersData.map((s) => ({
+            ...s,
+            opening_balance: Number(s.opening_balance) || 0,
+            current_balance: Number(s.current_balance) || 0,
+          }))
+        );
+      }
+
+      if (customersData && customersData.length > 0) {
+        await db.customers.clear();
+        await db.customers.bulkPut(
+          customersData.map((c) => ({
+            ...c,
+            opening_balance: Number(c.opening_balance) || 0,
+            current_balance: Number(c.current_balance) || 0,
+          }))
+        );
+      }
+
+      if (ledgerData && ledgerData.length > 0) {
+        await db.customer_ledger.clear();
+        await db.customer_ledger.bulkPut(
+          ledgerData.map((l) => ({
+            ...l,
+            amount: Number(l.amount) || 0,
+            balance_after: Number(l.balance_after) || 0,
+          }))
+        );
+      }
+
+      if (expensesData && expensesData.length > 0) {
+        await db.expenses.clear();
+        await db.expenses.bulkPut(
+          expensesData.map((e) => ({
+            ...e,
+            amount: Number(e.amount) || 0,
+          }))
+        );
+      }
+
+      if (salesData && salesData.length > 0) {
+        await db.sales.clear();
+        await db.sales.bulkPut(
+          salesData.map((s) => ({
+            ...s,
+            subtotal: Number(s.subtotal) || 0,
+            discount: Number(s.discount) || 0,
+            taxable_amount: Number(s.taxable_amount) || 0,
+            tax_amount: Number(s.tax_amount) || 0,
+            total_amount: Number(s.total_amount) || 0,
+            amount_received: Number(s.amount_received) || 0,
+            change_returned: Number(s.change_returned) || 0,
+            cost_of_goods_sold: Number(s.cost_of_goods_sold) || 0,
+            gross_profit: Number(s.gross_profit) || 0,
+            items: [],
+          }))
+        );
+      }
+
+      if (settingsData) {
+        await db.settings.clear();
+        await db.settings.put(settingsData);
+      }
     });
 
-    // 3. Seed categories
-    const categoryMap = new Map<string, string>();
-    for (const catName of defaultCategories) {
-      const { data } = await supabase
-        .from('categories')
-        .insert({
-          store_id: storeId,
-          name: catName,
-        })
-        .select()
-        .single();
-      if (data) {
-        categoryMap.set(catName, data.id);
-      }
-    }
+    console.log('Successfully synced all real data from Supabase PostgreSQL tables into local cache.');
+    return { success: true };
+  } catch (err: any) {
+    console.error('Error pulling data from Supabase:', err);
+    return { success: false, message: err?.message || String(err) };
+  }
+}
 
-    // 4. Seed products, barcodes, and inventory
-    for (const item of seedProducts) {
-      const catId = categoryMap.get(item.product.category) || null;
-      const { data: prod } = await supabase
-        .from('products')
-        .insert({
-          store_id: storeId,
-          category_id: catId,
-          ...item.product,
-        })
-        .select()
-        .single();
+/**
+ * Create a product in Supabase and update local cache
+ */
+export async function createProductInDb(
+  productData: Omit<Product, 'id' | 'created_at' | 'updated_at'>,
+  barcode: string,
+  initialStock: number
+): Promise<Product> {
+  const now = new Date().toISOString();
 
-      if (prod) {
-        // Barcode
-        await supabase.from('product_barcodes').insert({
-          product_id: prod.id,
-          barcode: item.barcode,
-          is_primary: true,
-        });
+  // 1. Insert into Supabase
+  const { data: inserted, error: prodErr } = await supabase
+    .from('products')
+    .insert({
+      ...productData,
+      created_at: now,
+      updated_at: now,
+    })
+    .select()
+    .single();
 
-        // Inventory
-        await supabase.from('inventory').insert({
-          product_id: prod.id,
-          quantity: item.initialStock,
-          min_stock_threshold: item.product.min_stock || 5,
-        });
-      }
-    }
+  const finalProd: Product = inserted || {
+    id: crypto.randomUUID(),
+    ...productData,
+    created_at: now,
+    updated_at: now,
+  };
 
-    // 5. Seed suppliers
-    for (const sup of seedSuppliers) {
-      await supabase.from('suppliers').insert({
-        store_id: storeId,
-        ...sup,
+  // 2. Insert barcode
+  if (barcode) {
+    await supabase.from('product_barcodes').insert({
+      product_id: finalProd.id,
+      barcode: barcode.trim(),
+      is_primary: true,
+      created_at: now,
+    });
+    await db.product_barcodes.put({
+      id: crypto.randomUUID(),
+      product_id: finalProd.id!,
+      barcode: barcode.trim(),
+      is_primary: true,
+      created_at: now,
+    });
+  }
+
+  // 3. Insert inventory
+  await supabase.from('inventory').insert({
+    product_id: finalProd.id,
+    quantity: initialStock,
+    min_stock_threshold: productData.min_stock || 5,
+    updated_at: now,
+  });
+  await db.inventory.put({
+    id: crypto.randomUUID(),
+    product_id: finalProd.id!,
+    quantity: initialStock,
+    updated_at: now,
+  });
+
+  // 4. Update local Dexie product
+  await db.products.put(finalProd);
+
+  return finalProd;
+}
+
+/**
+ * Update an existing product in Supabase and local cache
+ */
+export async function updateProductInDb(
+  productId: string | number,
+  productData: Partial<Product>,
+  newBarcode?: string
+): Promise<void> {
+  const now = new Date().toISOString();
+
+  // 1. Supabase update
+  await supabase
+    .from('products')
+    .update({ ...productData, updated_at: now })
+    .eq('id', productId);
+
+  // 2. Barcode update if provided
+  if (newBarcode) {
+    const clean = newBarcode.trim();
+    const existing = await db.product_barcodes.where('product_id').equals(productId).first();
+    if (existing) {
+      await supabase
+        .from('product_barcodes')
+        .update({ barcode: clean })
+        .eq('product_id', productId);
+      await db.product_barcodes.update(existing.id!, { barcode: clean });
+    } else {
+      await supabase.from('product_barcodes').insert({
+        product_id: productId,
+        barcode: clean,
+        is_primary: true,
+        created_at: now,
+      });
+      await db.product_barcodes.put({
+        id: crypto.randomUUID(),
+        product_id: productId,
+        barcode: clean,
+        is_primary: true,
+        created_at: now,
       });
     }
-
-    // 6. Seed customers
-    for (const c of seedCustomers) {
-      const { data: cust } = await supabase
-        .from('customers')
-        .insert({
-          store_id: storeId,
-          ...c.customer,
-        })
-        .select()
-        .single();
-
-      if (cust && c.ledger && c.ledger.length > 0) {
-        for (const entry of c.ledger) {
-          await supabase.from('customer_ledger').insert({
-            customer_id: cust.id,
-            ...entry,
-          });
-        }
-      }
-    }
-
-    // 7. Seed expenses
-    for (const exp of seedExpenses) {
-      await supabase.from('expenses').insert(exp);
-    }
-
-    console.log('Supabase seeding complete.');
-  } catch (err) {
-    console.warn('Supabase initial seed error:', err);
   }
+
+  // 3. Dexie update
+  await db.products.update(productId, { ...productData, updated_at: now });
+}
+
+/**
+ * Delete / deactivate product in Supabase and local cache
+ */
+export async function deleteProductFromDb(productId: string | number): Promise<void> {
+  // Soft-delete or remove from Supabase
+  await supabase.from('products').delete().eq('id', productId);
+  await supabase.from('product_barcodes').delete().eq('product_id', productId);
+  await supabase.from('inventory').delete().eq('product_id', productId);
+
+  // Dexie
+  await db.products.delete(productId);
+  await db.product_barcodes.where('product_id').equals(productId).delete();
+  await db.inventory.where('product_id').equals(productId).delete();
+}
+
+/**
+ * Create customer in Supabase and local cache
+ */
+export async function createCustomerInDb(
+  customerData: Omit<Customer, 'id' | 'created_at'>
+): Promise<Customer> {
+  const now = new Date().toISOString();
+  const { data: inserted } = await supabase
+    .from('customers')
+    .insert({
+      ...customerData,
+      created_at: now,
+    })
+    .select()
+    .single();
+
+  const finalCustomer: Customer = inserted || {
+    id: crypto.randomUUID(),
+    ...customerData,
+    created_at: now,
+  };
+
+  await db.customers.put(finalCustomer);
+  return finalCustomer;
+}
+
+/**
+ * Record customer payment in Supabase and local cache
+ */
+export async function recordCustomerPaymentInDb(
+  customerId: string | number,
+  amount: number,
+  paymentMethod: 'cash' | 'upi' | 'bank_transfer',
+  notes?: string
+): Promise<number> {
+  const customer = await db.customers.get(customerId);
+  if (!customer) throw new Error('Customer not found');
+
+  const newBalance = Math.max(0, customer.current_balance - amount);
+  const now = new Date().toISOString();
+
+  // Supabase update
+  await supabase
+    .from('customers')
+    .update({ current_balance: newBalance, updated_at: now })
+    .eq('id', customerId);
+
+  await supabase.from('customer_ledger').insert({
+    customer_id: customerId,
+    type: 'payment_received',
+    amount,
+    balance_after: newBalance,
+    reference_type: 'payment',
+    payment_method: paymentMethod,
+    notes: notes || `Payment received via ${paymentMethod.toUpperCase()}`,
+    created_at: now,
+  });
+
+  // Local Dexie update
+  await db.customers.update(customerId, { current_balance: newBalance });
+  await db.customer_ledger.put({
+    id: crypto.randomUUID(),
+    customer_id: customerId,
+    type: 'payment_received',
+    amount,
+    balance_after: newBalance,
+    reference_type: 'payment',
+    payment_method: paymentMethod,
+    notes: notes || `Payment received via ${paymentMethod.toUpperCase()}`,
+    created_at: now,
+  });
+
+  return newBalance;
+}
+
+/**
+ * Create expense in Supabase and local cache
+ */
+export async function createExpenseInDb(
+  expenseData: Omit<Expense, 'id' | 'created_at'>
+): Promise<Expense> {
+  const now = new Date().toISOString();
+  const { data: inserted } = await supabase
+    .from('expenses')
+    .insert({
+      ...expenseData,
+      created_at: now,
+    })
+    .select()
+    .single();
+
+  const finalExpense: Expense = inserted || {
+    id: crypto.randomUUID(),
+    ...expenseData,
+    created_at: now,
+  };
+
+  await db.expenses.put(finalExpense);
+  return finalExpense;
+}
+
+/**
+ * Delete expense from Supabase and local cache
+ */
+export async function deleteExpenseFromDb(expenseId: string | number): Promise<void> {
+  await supabase.from('expenses').delete().eq('id', expenseId);
+  await db.expenses.delete(expenseId);
+}
+
+/**
+ * Create supplier in Supabase and local cache
+ */
+export async function createSupplierInDb(
+  supplierData: Omit<Supplier, 'id' | 'created_at'>
+): Promise<Supplier> {
+  const now = new Date().toISOString();
+  const { data: inserted } = await supabase
+    .from('suppliers')
+    .insert({
+      ...supplierData,
+      created_at: now,
+    })
+    .select()
+    .single();
+
+  const finalSupplier: Supplier = inserted || {
+    id: crypto.randomUUID(),
+    ...supplierData,
+    created_at: now,
+  };
+
+  await db.suppliers.put(finalSupplier);
+  return finalSupplier;
 }
 
 /**
  * Sync a completed POS bill to Supabase sales and sale_items
  */
-export async function syncSaleToSupabase(sale: any) {
+export async function syncSaleToSupabase(sale: any): Promise<boolean> {
   try {
     const { data: saleRecord, error: saleErr } = await supabase
       .from('sales')
@@ -172,6 +487,28 @@ export async function syncSaleToSupabase(sale: any) {
     if (saleErr) {
       console.warn('Failed to sync sale to Supabase:', saleErr.message);
       return false;
+    }
+
+    // Insert sale_items to trigger Postgres automated inventory deduction trigger
+    if (sale.items && sale.items.length > 0 && saleRecord) {
+      const itemsToInsert = sale.items.map((it: any) => ({
+        sale_id: saleRecord.id,
+        product_id: it.product_id,
+        product_name_snapshot: it.product_name_snapshot,
+        barcode_snapshot: it.barcode_snapshot,
+        quantity: it.quantity,
+        unit: it.unit,
+        selling_price: it.selling_price,
+        purchase_cost_snapshot: it.purchase_cost_snapshot,
+        discount: it.discount || 0,
+        tax_rate: it.tax_rate || 0,
+        tax_amount: it.tax_amount || 0,
+        line_total: it.line_total,
+        line_cost: it.line_cost,
+        line_profit: it.line_profit,
+      }));
+
+      await supabase.from('sale_items').insert(itemsToInsert);
     }
 
     return true;

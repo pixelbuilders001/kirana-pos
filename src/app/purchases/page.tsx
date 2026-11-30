@@ -17,6 +17,7 @@ import { formatCurrency, formatDate } from '@/lib/formatters';
 import { db, processPurchaseInward } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Supplier, PurchaseItem, Purchase, Product } from '@/types';
+import { createSupplierInDb } from '@/lib/supabase/syncService';
 
 export default function PurchasesPage() {
   const { t } = useLanguage();
@@ -25,11 +26,11 @@ export default function PurchasesPage() {
   const [isNewSupplierModal, setIsNewSupplierModal] = useState(false);
 
   // Purchase Form State
-  const [selectedSupplierId, setSelectedSupplierId] = useState<number | undefined>(undefined);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<number | string | undefined>(undefined);
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [purchaseRows, setPurchaseRows] = useState<Array<{
-    productId: number;
+    productId: number | string;
     quantity: number;
     unitCost: number;
     gstRate: number;
@@ -156,15 +157,13 @@ export default function PurchasesPage() {
   const handleCreateSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supName.trim()) return;
-    const now = new Date().toISOString();
-    await db.suppliers.add({
+    await createSupplierInDb({
       name: supName.trim(),
       phone: supPhone.trim() || 'N/A',
       address: supAddress.trim(),
       gstin: supGstin.trim(),
       opening_balance: 0,
       current_balance: 0,
-      created_at: now,
     });
     setIsNewSupplierModal(false);
     setSupName('');

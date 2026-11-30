@@ -20,6 +20,11 @@ import { db } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Product, ProductUnit } from '@/types';
 import { defaultCategories } from '@/lib/db/seedData';
+import {
+  createProductInDb,
+  updateProductInDb,
+  deleteProductFromDb,
+} from '@/lib/supabase/syncService';
 
 export default function ProductsPage() {
   const { t } = useLanguage();
@@ -50,7 +55,7 @@ export default function ProductsPage() {
 
   // Map barcodes to product_id
   const barcodeMap = useMemo(() => {
-    const map = new Map<number, string[]>();
+    const map = new Map<number | string, string[]>();
     for (const b of barcodes) {
       const list = map.get(b.product_id) || [];
       list.push(b.barcode);
@@ -61,7 +66,7 @@ export default function ProductsPage() {
 
   // Map stock to product_id
   const stockMap = useMemo(() => {
-    const map = new Map<number, number>();
+    const map = new Map<number | string, number>();
     for (const inv of inventory) {
       map.set(inv.product_id, inv.quantity);
     }
@@ -141,90 +146,63 @@ export default function ProductsPage() {
 
     try {
       if (editingProduct) {
-        // Update product
-        await db.products.update(editingProduct.id!, {
-          name: name.trim(),
-          brand: brand.trim() || undefined,
-          category,
-          sku: sku.trim() || undefined,
-          purchase_price: costPrice,
-          selling_price: sellPrice,
-          mrp: mrpVal,
-          gst_rate: gstRate,
-          hsn_code: hsnCode.trim() || undefined,
-          unit,
-          min_stock: minStockVal,
-          updated_at: now,
-        });
-
-        // Update primary barcode if provided
-        if (barcode.trim()) {
-          const firstCode = barcode.split(',')[0].trim();
-          const existingBarcodes = await db.product_barcodes.where('product_id').equals(editingProduct.id!).toArray();
-          if (existingBarcodes.length > 0) {
-            await db.product_barcodes.update(existingBarcodes[0].id!, { barcode: firstCode });
-          } else {
-            await db.product_barcodes.add({
-              product_id: editingProduct.id!,
-              barcode: firstCode,
-              is_primary: true,
-              created_at: now,
-            });
-          }
-        }
+        // Update product in Supabase and local cache
+        await updateProductInDb(
+          editingProduct.id!,
+          {
+            name: name.trim(),
+            brand: brand.trim() || undefined,
+            category,
+            sku: sku.trim() || undefined,
+            purchase_price: costPrice,
+            selling_price: sellPrice,
+            mrp: mrpVal,
+            gst_rate: gstRate,
+            hsn_code: hsnCode.trim() || undefined,
+            unit,
+            min_stock: minStockVal,
+          },
+          barcode.trim() ? barcode.split(',')[0].trim() : undefined
+        );
       } else {
-        // Create new product
+        // Create new product in Supabase and local cache
         const initialStockQty = parseInt(openingStock, 10) || 0;
-        const productId = await db.products.add({
-          name: name.trim(),
-          brand: brand.trim() || undefined,
-          category,
-          sku: sku.trim() || undefined,
-          purchase_price: costPrice,
-          selling_price: sellPrice,
-          mrp: mrpVal,
-          gst_rate: gstRate,
-          hsn_code: hsnCode.trim() || undefined,
-          unit,
-          track_stock: true,
-          min_stock: minStockVal,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        });
-
-        if (barcode.trim()) {
-          const codes = barcode.split(',').map((c) => c.trim()).filter(Boolean);
-          for (let i = 0; i < codes.length; i++) {
-            await db.product_barcodes.add({
-              product_id: productId,
-              barcode: codes[i],
-              is_primary: i === 0,
-              created_at: now,
-            });
-          }
-        }
-
-        await db.inventory.add({
-          product_id: productId,
-          quantity: initialStockQty,
-          updated_at: now,
-        });
-
-        await db.stock_movements.add({
-          product_id: productId,
-          movement_type: 'adjustment',
-          quantity_change: initialStockQty,
-          balance_after: initialStockQty,
-          reason: 'Initial opening stock',
-          created_at: now,
-        });
+        await createProductInDb(
+          {
+            name: name.trim(),
+            brand: brand.trim() || undefined,
+            category,
+            sku: sku.trim() || undefined,
+            purchase_price: costPrice,
+            selling_price: sellPrice,
+            mrp: mrpVal,
+            gst_rate: gstRate,
+            hsn_code: hsnCode.trim() || undefined,
+            unit,
+            track_stock: true,
+            min_stock: minStockVal,
+            is_active: true,
+          },
+          barcode.trim(),
+          initialStockQty
+        );
       }
 
       setIsModalOpen(false);
     } catch (err) {
       console.error(err);
       setFormError('Failed to save product. Please try again.');
+    }
+  };
+
+  const handleDeleteProduct = async (p: Product) => {
+    if (confirm(`Delete product "${p.name}"? This will remove it from the Supabase database.`)) {
+      try {
+        await deleteProductFromDb(p.id!);
+      } catch (err) {
+        console.error("Delete product error:", err);
+        alert("Failed to delete product.");
+      }
     }
   };
 
@@ -340,13 +318,22 @@ export default function ProductsPage() {
                       </span>
                     </div>
 
-                    <button
-                      onClick={() => handleOpenEdit(p)}
-                      className="p-2 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
-                      title="Edit Product"
-                    >
-                      <Edit className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleOpenEdit(p)}
+                        className="p-2 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                        title="Edit Product"
+                      >
+                        <Edit className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteProduct(p)}
+                        className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Delete Product from Cloud Database"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

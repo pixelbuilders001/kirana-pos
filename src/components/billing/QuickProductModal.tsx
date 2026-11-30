@@ -5,6 +5,7 @@ import { X, Sparkles, Check, PackagePlus } from 'lucide-react';
 import { defaultCategories } from '@/lib/db/seedData';
 import { db } from '@/lib/db';
 import { ProductUnit } from '@/types';
+import { createProductInDb } from '@/lib/supabase/syncService';
 
 interface QuickProductModalProps {
   isOpen: boolean;
@@ -67,48 +68,23 @@ export function QuickProductModal({
         }
       }
 
-      const now = new Date().toISOString();
-      const productId = await db.products.add({
-        name: name.trim(),
-        brand: brand.trim() || undefined,
-        category,
-        purchase_price: costPrice,
-        selling_price: sellPrice,
-        mrp: mrpVal,
-        gst_rate: gstRate,
-        unit,
-        track_stock: true,
-        min_stock: 5,
-        is_active: true,
-        created_at: now,
-        updated_at: now,
-      });
-
-      if (prefilledBarcode) {
-        await db.product_barcodes.add({
-          product_id: productId,
-          barcode: prefilledBarcode.trim(),
-          is_primary: true,
-          created_at: now,
-        });
-      }
-
-      await db.inventory.add({
-        product_id: productId,
-        quantity: initialStockQty,
-        updated_at: now,
-      });
-
-      await db.stock_movements.add({
-        product_id: productId,
-        movement_type: 'adjustment',
-        quantity_change: initialStockQty,
-        balance_after: initialStockQty,
-        reason: 'New product quick registration',
-        created_at: now,
-      });
-
-      const product = await db.products.get(productId);
+      const product = await createProductInDb(
+        {
+          name: name.trim(),
+          brand: brand.trim() || undefined,
+          category,
+          purchase_price: costPrice,
+          selling_price: sellPrice,
+          mrp: mrpVal,
+          gst_rate: gstRate,
+          unit,
+          track_stock: true,
+          min_stock: 5,
+          is_active: true,
+        },
+        prefilledBarcode.trim(),
+        initialStockQty
+      );
 
       onProductCreated({
         product,

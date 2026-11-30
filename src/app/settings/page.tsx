@@ -17,6 +17,7 @@ import { useLanguage } from '@/lib/i18n/context';
 import { db, initializeDatabase } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { StoreSettings } from '@/types';
+import { supabase } from '@/lib/supabase/client';
 
 export default function SettingsPage() {
   const { language, setLanguage, t } = useLanguage();
@@ -40,14 +41,21 @@ export default function SettingsPage() {
     if (!settings?.id) return;
 
     await db.settings.update(settings.id, formData);
+    Promise.resolve(
+      supabase
+        .from('store_settings')
+        .update(formData)
+        .eq('id', settings.id)
+    ).catch((e) => console.warn('Supabase settings update warning:', e));
+
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2500);
   };
 
   const handleResetDemoData = async () => {
-    if (confirm("Reset database with fresh Indian Kirana demo catalogue, FMCG barcodes, suppliers, and sample records? Any newly created local items will be replaced.")) {
+    if (confirm("Re-sync all records directly from Supabase Cloud Database? This refreshes your local cache with the latest cloud data.")) {
       await initializeDatabase(true);
-      alert("Demo FMCG database reset completed!");
+      alert("Successfully re-synced data from Supabase Cloud Database!");
       window.location.reload();
     }
   };

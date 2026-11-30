@@ -17,6 +17,7 @@ import { PaymentMethod, Customer, StoreSettings } from '@/types';
 import { formatCurrency } from '@/lib/formatters';
 import { db } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { createCustomerInDb } from '@/lib/supabase/syncService';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -26,7 +27,7 @@ interface CheckoutModalProps {
     paymentMethod: PaymentMethod;
     amountReceived: number;
     changeReturned: number;
-    customerId?: number;
+    customerId?: number | string;
     customerName?: string;
     customerPhone?: string;
     paymentReference?: string;
@@ -41,7 +42,7 @@ export function CheckoutModal({
 }: CheckoutModalProps) {
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [cashReceived, setCashReceived] = useState<string>(totalAmount.toString());
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | undefined>(undefined);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | string | undefined>(undefined);
   const [paymentRef, setPaymentRef] = useState<string>('');
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
   const [isNewCustomerModal, setIsNewCustomerModal] = useState(false);
@@ -95,15 +96,13 @@ export function CheckoutModal({
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCustName.trim()) return;
-    const now = new Date().toISOString();
-    const id = await db.customers.add({
+    const newCust = await createCustomerInDb({
       name: newCustName.trim(),
       phone: newCustPhone.trim() || 'N/A',
       opening_balance: 0,
       current_balance: 0,
-      created_at: now,
     });
-    setSelectedCustomerId(id);
+    setSelectedCustomerId(newCust.id);
     setIsNewCustomerModal(false);
     setNewCustName('');
     setNewCustPhone('');

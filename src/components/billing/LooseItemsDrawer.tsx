@@ -9,157 +9,9 @@ interface LooseItemsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   products: Product[];
-  stockMap: Map<number, number>;
+  stockMap: Map<number | string, number>;
   onSelectProduct: (product: Product, prefilledRupees?: number, prefilledQty?: number) => void;
 }
-
-// Fallback items to ensure immediate display even before IndexedDB finishes initial load
-const fallbackLooseProducts: Product[] = [
-  {
-    id: 901,
-    name: "Loose Toor Dal (Special)",
-    brand: "Loose",
-    category: "Dal & Pulses",
-    sku: "LSE-TRD-234",
-    purchase_price: 195.0,
-    selling_price: 234.0,
-    mrp: 245.0,
-    gst_rate: 0,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 902,
-    name: "Fresh Farm White Eggs (Loose)",
-    brand: "Loose",
-    category: "Dairy",
-    sku: "LSE-EGG-PCS",
-    purchase_price: 5.5,
-    selling_price: 7.0,
-    mrp: 8.0,
-    gst_rate: 0,
-    unit: "pcs",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 903,
-    name: "Loose Moong Dal (Dhuli Yellow)",
-    brand: "Loose",
-    category: "Dal & Pulses",
-    sku: "LSE-MNG-KG",
-    purchase_price: 110.0,
-    selling_price: 130.0,
-    mrp: 140.0,
-    gst_rate: 0,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 904,
-    name: "Loose Chana Dal (Desi)",
-    brand: "Loose",
-    category: "Dal & Pulses",
-    sku: "LSE-CHN-KG",
-    purchase_price: 80.0,
-    selling_price: 95.0,
-    mrp: 105.0,
-    gst_rate: 0,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 905,
-    name: "Loose Basmati Rice (Premium)",
-    brand: "Loose",
-    category: "Rice & Grains",
-    sku: "LSE-RIC-KG",
-    purchase_price: 72.0,
-    selling_price: 88.0,
-    mrp: 95.0,
-    gst_rate: 0,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 906,
-    name: "Loose Refined White Sugar",
-    brand: "Loose",
-    category: "Rice & Grains",
-    sku: "LSE-SGR-KG",
-    purchase_price: 39.0,
-    selling_price: 45.0,
-    mrp: 48.0,
-    gst_rate: 0,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 907,
-    name: "Fresh Malai Paneer (Loose Dairy)",
-    brand: "Loose",
-    category: "Dairy",
-    sku: "LSE-PNR-KG",
-    purchase_price: 320.0,
-    selling_price: 380.0,
-    mrp: 400.0,
-    gst_rate: 0,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 908,
-    name: "Loose Whole Jeera (Cumin Seeds)",
-    brand: "Loose",
-    category: "Spices & Masala",
-    sku: "LSE-JRA-KG",
-    purchase_price: 340.0,
-    selling_price: 420.0,
-    mrp: 450.0,
-    gst_rate: 5,
-    unit: "kg",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 909,
-    name: "Loose Kacchi Ghani Mustard Oil",
-    brand: "Loose",
-    category: "Oil & Ghee",
-    sku: "LSE-MST-LTR",
-    purchase_price: 130.0,
-    selling_price: 155.0,
-    mrp: 165.0,
-    gst_rate: 5,
-    unit: "litre",
-    track_stock: true,
-    is_active: true,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-];
 
 export function LooseItemsDrawer({
   isOpen,
@@ -171,9 +23,9 @@ export function LooseItemsDrawer({
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
-  // Filter products that are loose / weighable or unbarcoded
+  // Filter products that are loose / weighable or unbarcoded from real database
   const looseProducts = useMemo(() => {
-    const list = products.filter((p) => {
+    return products.filter((p) => {
       const isLooseUnit = ['kg', 'g', 'litre', 'ml'].includes(p.unit);
       const isLooseKeyword =
         p.name.toLowerCase().includes('loose') ||
@@ -191,12 +43,6 @@ export function LooseItemsDrawer({
         p.brand?.toLowerCase() === 'loose';
       return isLooseUnit || isLooseKeyword;
     });
-
-    // If database items exist, use them. If none found yet, merge fallbacks
-    if (list.length > 0) {
-      return list;
-    }
-    return fallbackLooseProducts;
   }, [products]);
 
   // Categories list

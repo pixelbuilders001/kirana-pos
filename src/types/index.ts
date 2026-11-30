@@ -1,7 +1,7 @@
 export type ProductUnit = 'pcs' | 'kg' | 'g' | 'litre' | 'ml' | 'packet' | 'box';
 
 export interface Product {
-  id?: number;
+  id?: number | string;
   name: string;
   brand?: string;
   category: string;
@@ -20,8 +20,8 @@ export interface Product {
 }
 
 export interface ProductBarcode {
-  id?: number;
-  product_id: number;
+  id?: number | string;
+  product_id: number | string;
   barcode: string;
   barcode_type?: string;
   is_primary: boolean;
@@ -29,8 +29,8 @@ export interface ProductBarcode {
 }
 
 export interface InventoryItem {
-  id?: number;
-  product_id: number;
+  id?: number | string;
+  product_id: number | string;
   quantity: number;
   updated_at: string;
 }
@@ -39,8 +39,8 @@ export type MovementType = 'sale' | 'purchase' | 'adjustment' | 'return_restock'
 export type AdjustmentReason = 'damage' | 'loss' | 'expiry' | 'physical_count_correction' | 'opening_balance' | 'other';
 
 export interface StockMovement {
-  id?: number;
-  product_id: number;
+  id?: number | string;
+  product_id: number | string;
   movement_type: MovementType;
   quantity_change: number; // positive for addition, negative for deduction
   balance_after: number;
@@ -55,9 +55,9 @@ export type PaymentStatus = 'paid' | 'partially_paid' | 'unpaid';
 export type SaleStatus = 'completed' | 'cancelled' | 'partially_returned' | 'returned';
 
 export interface SaleItem {
-  id?: number;
-  sale_id?: number;
-  product_id: number;
+  id?: number | string;
+  sale_id?: number | string;
+  product_id: number | string;
   product_name_snapshot: string;
   barcode_snapshot?: string;
   quantity: number;
@@ -73,9 +73,9 @@ export interface SaleItem {
 }
 
 export interface Sale {
-  id?: number;
+  id?: number | string;
   invoice_number: string;
-  customer_id?: number;
+  customer_id?: number | string;
   customer_name?: string;
   customer_phone?: string;
   subtotal: number;
@@ -97,7 +97,7 @@ export interface Sale {
 }
 
 export interface Supplier {
-  id?: number;
+  id?: number | string;
   name: string;
   phone: string;
   address?: string;
@@ -109,9 +109,9 @@ export interface Supplier {
 }
 
 export interface PurchaseItem {
-  id?: number;
-  purchase_id?: number;
-  product_id: number;
+  id?: number | string;
+  purchase_id?: number | string;
+  product_id: number | string;
   product_name: string;
   quantity: number;
   unit: ProductUnit;
@@ -122,8 +122,8 @@ export interface PurchaseItem {
 }
 
 export interface Purchase {
-  id?: number;
-  supplier_id: number;
+  id?: number | string;
+  supplier_id: number | string;
   supplier_name: string;
   invoice_number: string;
   invoice_date: string;
@@ -139,7 +139,7 @@ export interface Purchase {
 }
 
 export interface Customer {
-  id?: number;
+  id?: number | string;
   name: string;
   phone: string;
   address?: string;
@@ -150,8 +150,8 @@ export interface Customer {
 }
 
 export interface CustomerLedgerEntry {
-  id?: number;
-  customer_id: number;
+  id?: number | string;
+  customer_id: number | string;
   type: 'sale_credit' | 'payment_received' | 'adjustment';
   amount: number;
   balance_after: number;
@@ -165,7 +165,7 @@ export interface CustomerLedgerEntry {
 export type ExpenseCategory = 'rent' | 'utilities' | 'staff' | 'transport' | 'packaging' | 'refreshments' | 'repairs' | 'other';
 
 export interface Expense {
-  id?: number;
+  id?: number | string;
   title: string;
   amount: number;
   category: ExpenseCategory;
@@ -176,8 +176,8 @@ export interface Expense {
 }
 
 export interface ReturnItem {
-  sale_item_id: number;
-  product_id: number;
+  sale_item_id?: number | string;
+  product_id: number | string;
   product_name: string;
   quantity_returned: number;
   refund_amount: number;
@@ -187,8 +187,8 @@ export interface ReturnItem {
 }
 
 export interface ReturnRecord {
-  id?: number;
-  sale_id: number;
+  id?: number | string;
+  sale_id: number | string;
   invoice_number: string;
   refund_amount: number;
   refund_method: 'cash' | 'upi' | 'credit_note';
@@ -198,7 +198,7 @@ export interface ReturnRecord {
 }
 
 export interface StoreSettings {
-  id?: number;
+  id?: number | string;
   store_name: string;
   tagline?: string;
   phone: string;

@@ -76,7 +76,7 @@ export default function BillingPage() {
 
   // Stock lookup map
   const stockMap = React.useMemo(() => {
-    const map = new Map<number, number>();
+    const map = new Map<number | string, number>();
     for (const inv of inventoryItems) {
       map.set(inv.product_id, inv.quantity);
     }
@@ -85,7 +85,7 @@ export default function BillingPage() {
 
   // Barcode to product ID map for barcode searching
   const barcodeToProductIdMap = React.useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, number | string>();
     for (const b of allBarcodes) {
       map.set(b.barcode.toLowerCase(), b.product_id);
     }
@@ -283,7 +283,7 @@ export default function BillingPage() {
     const q = searchQuery.toLowerCase().trim();
     
     // Find product IDs matching barcode
-    const matchedBarcodeProductIds = new Set<number>();
+    const matchedBarcodeProductIds = new Set<number | string>();
     barcodeToProductIdMap.forEach((pid, code) => {
       if (code.includes(q)) {
         matchedBarcodeProductIds.add(pid);
@@ -309,7 +309,7 @@ export default function BillingPage() {
     paymentMethod: PaymentMethod;
     amountReceived: number;
     changeReturned: number;
-    customerId?: number;
+    customerId?: number | string;
     customerName?: string;
     customerPhone?: string;
     paymentReference?: string;
