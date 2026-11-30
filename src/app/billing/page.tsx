@@ -407,7 +407,7 @@ export default function BillingPage() {
       cost_of_goods_sold: Number(totalCogs.toFixed(2)),
       gross_profit: Number(grossProfit.toFixed(2)),
       payment_method: checkoutData.paymentMethod,
-      payment_status: 'paid',
+      payment_status: checkoutData.paymentMethod === 'credit' ? 'unpaid' : 'paid',
       sale_status: 'completed',
       idempotency_key: idempotencyKey,
       items: saleItems,

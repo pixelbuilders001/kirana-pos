@@ -151,8 +151,9 @@ export async function processAtomicCheckout(saleData: Omit<Sale, 'id'>): Promise
     db.customers,
     db.customer_ledger,
   ], async () => {
-    const saleId = await db.sales.add(saleData as Sale);
-    const createdSale = { ...saleData, id: saleId };
+    const saleId = (saleData as any).id || crypto.randomUUID();
+    const createdSale = { ...saleData, id: saleId } as Sale;
+    await db.sales.put(createdSale);
 
     // Update stock for each item
     for (const item of saleData.items) {
@@ -166,7 +167,8 @@ export async function processAtomicCheckout(saleData: Omit<Sale, 'id'>): Promise
           updated_at: new Date().toISOString(),
         });
       } else {
-        await db.inventory.add({
+        await db.inventory.put({
+          id: crypto.randomUUID(),
           product_id: item.product_id,
           quantity: -item.quantity,
           updated_at: new Date().toISOString(),
@@ -174,7 +176,8 @@ export async function processAtomicCheckout(saleData: Omit<Sale, 'id'>): Promise
       }
 
       // Record non-destructive stock movement
-      await db.stock_movements.add({
+      await db.stock_movements.put({
+        id: crypto.randomUUID(),
         product_id: item.product_id,
         movement_type: 'sale',
         quantity_change: -item.quantity,
@@ -190,12 +193,13 @@ export async function processAtomicCheckout(saleData: Omit<Sale, 'id'>): Promise
     if (saleData.payment_method === 'credit' && saleData.customer_id) {
       const customer = await db.customers.get(saleData.customer_id);
       if (customer) {
-        const newBalance = customer.current_balance + saleData.total_amount;
+        const newBalance = Number(customer.current_balance || 0) + Number(saleData.total_amount || 0);
         await db.customers.update(customer.id!, {
           current_balance: newBalance,
         });
 
-        await db.customer_ledger.add({
+        await db.customer_ledger.put({
+          id: crypto.randomUUID(),
           customer_id: customer.id!,
           type: 'sale_credit',
           amount: saleData.total_amount,
@@ -224,8 +228,9 @@ export async function processPurchaseInward(purchaseData: Omit<Purchase, 'id'>):
     db.stock_movements,
     db.suppliers,
   ], async () => {
-    const purchaseId = await db.purchases.add(purchaseData as Purchase);
-    const createdPurchase = { ...purchaseData, id: purchaseId };
+    const purchaseId = (purchaseData as any).id || crypto.randomUUID();
+    const createdPurchase = { ...purchaseData, id: purchaseId } as Purchase;
+    await db.purchases.put(createdPurchase);
 
     for (const item of purchaseData.items) {
       const product = await db.products.get(item.product_id);
@@ -257,7 +262,8 @@ export async function processPurchaseInward(purchaseData: Omit<Purchase, 'id'>):
           updated_at: new Date().toISOString(),
         });
       } else {
-        await db.inventory.add({
+        await db.inventory.put({
+          id: crypto.randomUUID(),
           product_id: item.product_id,
           quantity: item.quantity,
           updated_at: new Date().toISOString(),
@@ -265,7 +271,8 @@ export async function processPurchaseInward(purchaseData: Omit<Purchase, 'id'>):
       }
 
       // Append stock movement
-      await db.stock_movements.add({
+      await db.stock_movements.put({
+        id: crypto.randomUUID(),
         product_id: item.product_id,
         movement_type: 'purchase',
         quantity_change: item.quantity,
@@ -351,7 +358,8 @@ export async function recordCustomerPayment(
     });
 
     const now = new Date().toISOString();
-    await db.customer_ledger.add({
+    await db.customer_ledger.put({
+      id: crypto.randomUUID(),
       customer_id: customerId,
       type: 'payment_received',
       amount,

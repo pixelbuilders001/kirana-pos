@@ -119,7 +119,7 @@ export function CheckoutModal({
       if (!proceed) return;
     }
 
-    const selectedCust = customers.find((c) => c.id === selectedCustomerId);
+    const selectedCust = customers.find((c) => String(c.id) === String(selectedCustomerId));
 
     onCompleteCheckout({
       paymentMethod: method,
@@ -358,7 +358,7 @@ export function CheckoutModal({
 
                 <select
                   value={selectedCustomerId || ''}
-                  onChange={(e) => setSelectedCustomerId(e.target.value ? Number(e.target.value) : undefined)}
+                  onChange={(e) => setSelectedCustomerId(e.target.value || undefined)}
                   className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white font-medium"
                 >
                   <option value="">-- Choose Customer --</option>
@@ -373,7 +373,7 @@ export function CheckoutModal({
               {selectedCustomerId && (
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
                   {(() => {
-                    const c = customers.find((cust) => cust.id === selectedCustomerId);
+                    const c = customers.find((cust) => String(cust.id) === String(selectedCustomerId));
                     if (!c) return null;
                     return (
                       <>

@@ -464,8 +464,9 @@ export async function syncSaleToSupabase(sale: any): Promise<boolean> {
       .from('sales')
       .insert({
         invoice_number: sale.invoice_number,
-        customer_name: sale.customer_name,
-        customer_phone: sale.customer_phone,
+        customer_id: sale.customer_id || null,
+        customer_name: sale.customer_name || null,
+        customer_phone: sale.customer_phone || null,
         subtotal: sale.subtotal,
         discount: sale.discount,
         taxable_amount: sale.taxable_amount,
@@ -476,8 +477,8 @@ export async function syncSaleToSupabase(sale: any): Promise<boolean> {
         cost_of_goods_sold: sale.cost_of_goods_sold,
         gross_profit: sale.gross_profit,
         payment_method: sale.payment_method,
-        payment_status: sale.payment_status,
-        sale_status: sale.sale_status,
+        payment_status: sale.payment_status || (sale.payment_method === 'credit' ? 'unpaid' : 'paid'),
+        sale_status: sale.sale_status || 'completed',
         idempotency_key: sale.idempotency_key,
         created_at: sale.created_at,
       })
@@ -509,6 +510,34 @@ export async function syncSaleToSupabase(sale: any): Promise<boolean> {
       }));
 
       await supabase.from('sale_items').insert(itemsToInsert);
+    }
+
+    // If Credit / Udhaar sale, sync customer balance and ledger in Supabase cloud
+    if (sale.payment_method === 'credit' && sale.customer_id && saleRecord) {
+      const { data: custData } = await supabase
+        .from('customers')
+        .select('current_balance')
+        .eq('id', sale.customer_id)
+        .maybeSingle();
+
+      const prevBal = custData ? Number(custData.current_balance) || 0 : 0;
+      const newBal = prevBal + Number(sale.total_amount || 0);
+
+      await supabase
+        .from('customers')
+        .update({ current_balance: newBal, updated_at: new Date().toISOString() })
+        .eq('id', sale.customer_id);
+
+      await supabase.from('customer_ledger').insert({
+        customer_id: sale.customer_id,
+        type: 'sale_credit',
+        amount: sale.total_amount,
+        balance_after: newBal,
+        reference_type: 'sale',
+        reference_id: saleRecord.id,
+        notes: `Credit Bill #${sale.invoice_number}`,
+        created_at: sale.created_at || new Date().toISOString(),
+      });
     }
 
     return true;
